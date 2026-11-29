@@ -182,8 +182,13 @@ def _entry_from_raw(raw: dict[str, Any], idx: int, *, source: str) -> ImportedLo
     if content is None:
         return None
     raw_id = _entry_id_from_raw(raw, idx)
-    title = str(raw.get("comment") or raw.get("title") or raw.get("name") or raw_id)
     entry_id = str(raw_id)
+    title = entry_id
+    for field in ("comment", "title", "name"):
+        candidate = raw.get(field)
+        if isinstance(candidate, str) and candidate.strip():
+            title = candidate
+            break
     if not entry_id:
         entry_id = str(uuid5(NAMESPACE_URL, f"{source}:{idx}:{title}:{content[:80]}"))
     enabled = _entry_enabled(raw)

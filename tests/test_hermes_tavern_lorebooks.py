@@ -280,6 +280,32 @@ def test_lorebook_import_excludes_entry_when_content_aliases_unusable(unusable):
     assert [entry.content for entry in book.entries] == [companion]
 
 
+@pytest.mark.parametrize(
+    ("aliases", "expected"),
+    (
+        pytest.param(
+            {"comment": " \t", "title": "  Atlas  ", "name": "Name"},
+            "  Atlas  ",
+            id="padded-title",
+        ),
+        pytest.param({"comment": ["bad"], "title": 12, "name": "Name"}, "Name", id="name"),
+        pytest.param({"comment": " \n", "title": {}, "name": None}, "0", id="zero-uid"),
+        pytest.param(
+            {"comment": "  Comment  ", "title": "Title", "name": "Name"},
+            "  Comment  ",
+            id="comment-first",
+        ),
+    ),
+)
+def test_lorebook_import_title_aliases(aliases, expected):
+    raw = {"uid": 0, "id": "later", "content": "Lore.", **aliases}
+    entry, = import_st_lorebook_json({"entries": [raw]}).entries
+
+    assert entry.title == expected
+    assert entry.id == "0"
+    assert entry.raw == raw
+
+
 def test_lorebook_imports_st_entries_dict_shape():
     lorebook = import_st_lorebook_json({
         "name": "Atlas",
