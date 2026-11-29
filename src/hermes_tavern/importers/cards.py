@@ -113,7 +113,7 @@ def parse_character_card(
         id=_card_id(raw, data, name),
         name=name,
         description=_text(data.get("description")),
-        personality=_text(data.get("personality")),
+        personality=_first_nonblank_text(data, ("personality",)),
         scenario=_first_nonblank_text(data, ("scenario",)),
         first_mes=_first_nonblank_text(data, ("first_mes",)),
         mes_example=_first_nonblank_text(data, ("mes_example",)),
