@@ -383,6 +383,8 @@ def load_card_file(source: str | Path) -> CharacterCard:
 
     try:
         raw = json.loads(path.read_text(encoding="utf-8-sig"))
+    except UnicodeDecodeError as exc:
+        raise UnsupportedCardFormat(_INVALID_UTF8_MESSAGE) from exc
     except json.JSONDecodeError as exc:
         raise ValueError(f"Invalid JSON in {path.name}: {exc}") from exc
 

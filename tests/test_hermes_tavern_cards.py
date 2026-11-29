@@ -1260,6 +1260,18 @@ def test_load_card_file_https_json_with_invalid_utf8_is_friendly(monkeypatch):
     assert isinstance(exc_info.value.__cause__, UnicodeDecodeError)
 
 
+@pytest.mark.parametrize("filename", ["alice.json", "alice"])
+def test_load_card_file_local_json_with_invalid_utf8_is_friendly(tmp_path, filename):
+    card_file = tmp_path / filename
+    card_file.write_bytes(b'{"name": "\xff"}')
+
+    with pytest.raises(UnsupportedCardFormat) as exc_info:
+        load_card_file(card_file)
+
+    assert str(exc_info.value) == "Card import failed: save the file as UTF-8 and try again."
+    assert isinstance(exc_info.value.__cause__, UnicodeDecodeError)
+
+
 def test_load_card_file_https_url_download_error_does_not_leak_secret(monkeypatch):
     def fake_urlopen(request, timeout):
         raise RuntimeError("TLS handshake failed for https://example.com/cards/alice.json?token=SECRET")
