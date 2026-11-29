@@ -482,7 +482,9 @@ def test_load_card_file_normalizes_post_history_instructions(
 
 
 @pytest.mark.parametrize("nested", [False, True], ids=["direct", "nested"])
-@pytest.mark.parametrize("field", ["personality", "scenario", "first_mes", "mes_example"])
+@pytest.mark.parametrize(
+    "field", ["personality", "scenario", "first_mes", "mes_example", "creator_notes"]
+)
 @pytest.mark.parametrize(
     ("value", "expected"),
     [

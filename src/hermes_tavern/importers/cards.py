@@ -120,7 +120,7 @@ def parse_character_card(
         alternate_greetings=[
             item for item in alternate if isinstance(item, str) and item.strip()
         ],
-        creator_notes=_text(data.get("creator_notes")),
+        creator_notes=_first_nonblank_text(data, ("creator_notes",)),
         system_prompt_override=_first_nonblank_text(
             data,
             ("system_prompt", "system_prompt_override"),
