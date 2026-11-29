@@ -335,19 +335,22 @@ def _read_png_chara(data: bytes) -> str | None:
 def load_card_file(source: str | Path) -> CharacterCard:
     """Load a CharacterCard from a .json/.png file path, HTTPS URL, or raw JSON text.
 
-    Pass a file path or HTTPS URL ending in .json or .png, or raw JSON text starting with '{'.
+    Pass a file path or HTTPS URL ending in .json or .png, or a raw JSON object.
+    Raw JSON text may start with a single Unicode BOM.
     PNG files must contain a SillyTavern tEXt/iTXt 'chara' chunk (base64 JSON).
     WebP/JPEG paths raise UnsupportedCardFormat. Other unknown extensions also raise it.
     """
-    if isinstance(source, str) and source.strip().startswith("{"):
-        try:
-            raw = json.loads(source)
-        except json.JSONDecodeError as exc:
-            raise ValueError(f"Invalid JSON: {exc}") from exc
-        return parse_character_card(raw, require_string_name=True)
+    if isinstance(source, str):
+        raw_source = source.removeprefix("\ufeff")
+        if raw_source.strip().startswith("{"):
+            try:
+                raw = json.loads(raw_source)
+            except json.JSONDecodeError as exc:
+                raise ValueError(f"Invalid JSON: {exc}") from exc
+            return parse_character_card(raw, require_string_name=True)
 
-    if isinstance(source, str) and _is_url(source.strip()):
-        return _load_remote_card(source.strip())
+        if _is_url(source.strip()):
+            return _load_remote_card(source.strip())
 
     path = Path(source)
     suffix = path.suffix.lower()

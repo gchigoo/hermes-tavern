@@ -659,6 +659,42 @@ def test_load_card_file_from_raw_json_text():
     assert card.source_path == ""
 
 
+def test_load_card_file_from_bom_prefixed_raw_json_text():
+    raw = {"name": "林雨", "description": "月光下的旅人"}
+    source = "\ufeff \t\n" + json.dumps(raw, ensure_ascii=False)
+
+    card = load_card_file(source)
+
+    assert card.name == raw["name"]
+    assert card.description == raw["description"]
+    assert card.raw == raw
+    assert card.source_path == ""
+
+
+def test_load_card_file_bom_prefixed_raw_json_requires_string_name():
+    with pytest.raises(ValueError, match="^character card requires a name$"):
+        load_card_file('\ufeff{"name": "Outer", "data": {"name": 42}}')
+
+
+def test_load_card_file_preserves_bom_in_path_string(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    filename = "\ufeffalice.json"
+    (tmp_path / filename).write_text('{"name": "Alice"}', encoding="utf-8")
+
+    card = load_card_file(filename)
+
+    assert card.name == "Alice"
+    assert card.source_path == filename
+
+
+@pytest.mark.parametrize("prefix", ["\ufeff\ufeff", " \ufeff"], ids=["double-bom", "non-leading-bom"])
+def test_load_card_file_does_not_detect_raw_json_with_extra_prefix(prefix, tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+
+    with pytest.raises(FileNotFoundError):
+        load_card_file(prefix + '{"name": "Inline"}')
+
+
 def test_load_card_file_invalid_json_raises_value_error(tmp_path):
     bad_file = tmp_path / "bad.json"
     bad_file.write_text("not json at all")
@@ -678,9 +714,12 @@ def test_load_card_file_rejects_oversize_json_local(tmp_path):
         load_card_file(card_file)
 
 
-def test_load_card_file_raw_invalid_json_raises_value_error():
-    with pytest.raises(ValueError, match="Invalid JSON"):
-        load_card_file("{not valid json}")
+@pytest.mark.parametrize("prefix", ["", "\ufeff"], ids=["plain", "bom"])
+def test_load_card_file_raw_invalid_json_raises_value_error(prefix):
+    with pytest.raises(ValueError, match="^Invalid JSON:") as exc_info:
+        load_card_file(prefix + "{not valid json}")
+
+    assert isinstance(exc_info.value.__cause__, json.JSONDecodeError)
 
 
 def test_load_card_file_png_with_chara_returns_card(tmp_path):
