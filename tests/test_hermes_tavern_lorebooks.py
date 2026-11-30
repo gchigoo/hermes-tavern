@@ -610,6 +610,78 @@ def test_lorebook_entry_id_keeps_integer_zero():
     assert [entry.id for entry in fallback.entries] == ["entry_0", "entry_1", "entry_2"]
 
 
+@pytest.mark.parametrize(
+    ("ids", "expected_id"),
+    [
+        pytest.param({"uid": " \t", "id": "later"}, "later", id="later-id"),
+        pytest.param({"uid": " ", "id": "\t", "key": "\n"}, "entry_0", id="generated-id"),
+        pytest.param({"uid": " padded ", "id": "later"}, " padded ", id="padded-id"),
+    ],
+)
+def test_lorebook_entry_id_skips_blank_strings(ids, expected_id):
+    lorebook = import_st_lorebook_json({"entries": [{"content": "Lore.", **ids}]})
+
+    assert lorebook.entries[0].id == expected_id
+
+
+@pytest.mark.parametrize(
+    ("fallback_ids", "explicit_id", "expected_id"),
+    [
+        pytest.param({"uid": " ", "id": "moon"}, "moon", "entry_0", id="alias"),
+        pytest.param({"uid": " "}, "entry_0", "entry_0_1", id="generated"),
+    ],
+)
+def test_lorebook_entry_id_blank_fallback_collision_in_store(
+    tmp_path, fallback_ids, explicit_id, expected_id,
+):
+    lorebook = import_st_lorebook_json({"entries": [
+        {**fallback_ids, "content": "Fallback lore."},
+        {"uid": explicit_id, "content": "Explicit lore."},
+    ]})
+    store = TavernStore(tmp_path / "tavern.sqlite3")
+    lorebook_id = store.save_lorebook(lorebook)
+
+    assert [
+        (entry["id"], entry["title"], entry["content"])
+        for entry in store.list_lorebook_entries(lorebook_id)
+    ] == [
+        (f"{lorebook_id}:{expected_id}", expected_id, "Fallback lore."),
+        (f"{lorebook_id}:{explicit_id}", explicit_id, "Explicit lore."),
+    ]
+
+
+def test_lorebook_entry_id_blank_fallback_reserves_later_preferred_ids():
+    data = {"entries": [
+        {"uid": "\t", "id": "moon", "comment": "moon", "content": "Fallback lore."},
+        {"uid": "moon", "content": "Explicit moon lore."},
+        {"uid": "entry_0", "content": "Explicit base."},
+        {"uid": "entry_0_1", "content": "Explicit suffix."},
+        {"uid": "\u2003", "key": "entry_0_2", "content": "Preferred suffix."},
+    ]}
+    expected = [
+        ("entry_0_3", "moon"),
+        ("moon", "moon"),
+        ("entry_0", "entry_0"),
+        ("entry_0_1", "entry_0_1"),
+        ("entry_0_2", "entry_0_2"),
+    ]
+
+    for _ in range(2):
+        lorebook = import_st_lorebook_json(data)
+        assert [(entry.id, entry.title) for entry in lorebook.entries] == expected
+
+
+def test_lorebook_entry_id_keeps_legacy_duplicate_canonical_ids():
+    lorebook = import_st_lorebook_json({"entries": [
+        {"uid": 0, "content": "Numeric zero."},
+        {"uid": False, "id": " ", "key": 0, "content": "Blank id fallback."},
+        {"id": "0", "content": "Text zero."},
+        {"uid": True, "id": " ", "content": "Boolean true."},
+    ]})
+
+    assert [entry.id for entry in lorebook.entries] == ["0", "entry_1", "0", "True"]
+
+
 def test_lorebook_integer_zero_and_one_stay_distinct_in_store(tmp_path):
     """A 0/1 id pair both survive TavernStore instead of collapsing the zero id."""
     lorebook = import_st_lorebook_json({

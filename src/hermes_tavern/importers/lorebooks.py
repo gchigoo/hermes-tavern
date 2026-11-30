@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import json
 import math
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
 from uuid import uuid5, NAMESPACE_URL
@@ -63,10 +63,7 @@ def import_st_lorebook_json(
             if isinstance(candidate, str) and candidate.strip():
                 name = candidate
                 break
-    entries = tuple(
-        entry for idx, raw in enumerate(entries_data)
-        if (entry := _entry_from_raw(raw, idx, source=source)) is not None
-    )
+    entries = _import_entries(entries_data, source=source)
     raw = _safe_raw(data)
     if not isinstance(raw, dict):
         raw = {"entries": raw}
@@ -180,7 +177,44 @@ def _legacy_or(raw: dict[str, Any], *fields: str) -> bool:
     return False
 
 
-def _entry_from_raw(raw: dict[str, Any], idx: int, *, source: str) -> ImportedLorebookEntry | None:
+def _import_entries(
+    entries_data: list[dict[str, Any]], *, source: str,
+) -> tuple[ImportedLorebookEntry, ...]:
+    entries: list[ImportedLorebookEntry] = []
+    blank_id_entries: list[tuple[int, int]] = []
+    used_ids: set[str] = set()
+    for idx, raw in enumerate(entries_data):
+        parsed = _entry_from_raw(raw, idx, source=source)
+        if parsed is None:
+            continue
+        entry, skipped_blank_id = parsed
+        if skipped_blank_id:
+            blank_id_entries.append((len(entries), idx))
+        else:
+            used_ids.add(entry.id)
+        entries.append(entry)
+
+    # Protect every preferred ID before assigning generated alternatives.
+    reserved_ids = {entry.id for entry in entries}
+    for position, idx in blank_id_entries:
+        entry = entries[position]
+        if entry.id not in used_ids:
+            used_ids.add(entry.id)
+            continue
+        base_id = f"entry_{idx}"
+        entry_id = base_id
+        suffix = 1
+        while entry_id in reserved_ids:
+            entry_id = f"{base_id}_{suffix}"
+            suffix += 1
+        reserved_ids.add(entry_id)
+        entries[position] = replace(entry, id=entry_id, title=_entry_title(entries_data[idx], entry_id))
+    return tuple(entries)
+
+
+def _entry_from_raw(
+    raw: dict[str, Any], idx: int, *, source: str,
+) -> tuple[ImportedLorebookEntry, bool] | None:
     content = None
     for field in ("content", "entry", "text", "value"):
         candidate = raw.get(field)
@@ -189,14 +223,8 @@ def _entry_from_raw(raw: dict[str, Any], idx: int, *, source: str) -> ImportedLo
             break
     if content is None:
         return None
-    raw_id = _entry_id_from_raw(raw, idx)
-    entry_id = str(raw_id)
-    title = entry_id
-    for field in ("comment", "title", "name"):
-        candidate = raw.get(field)
-        if isinstance(candidate, str) and candidate.strip():
-            title = candidate
-            break
+    entry_id, skipped_blank_id = _entry_id_from_raw(raw, idx)
+    title = _entry_title(raw, entry_id)
     if not entry_id:
         entry_id = str(uuid5(NAMESPACE_URL, f"{source}:{idx}:{title}:{content[:80]}"))
     enabled = _entry_enabled(raw)
@@ -207,7 +235,7 @@ def _entry_from_raw(raw: dict[str, Any], idx: int, *, source: str) -> ImportedLo
         if value or (type(value) is int and value == 0):
             raw_order = value
             break
-    return ImportedLorebookEntry(
+    entry = ImportedLorebookEntry(
         id=entry_id,
         title=title,
         content=content,
@@ -225,23 +253,33 @@ def _entry_from_raw(raw: dict[str, Any], idx: int, *, source: str) -> ImportedLo
         ),
         raw=_safe_raw(raw),
     )
+    return entry, skipped_blank_id
 
 
-def _entry_id_from_raw(raw: dict[str, Any], idx: int) -> Any:
-    """Select an entry id: uid, then id, then key, then ``entry_{idx}``.
+def _entry_title(raw: dict[str, Any], entry_id: str) -> str:
+    for field in ("comment", "title", "name"):
+        candidate = raw.get(field)
+        if isinstance(candidate, str) and candidate.strip():
+            return candidate
+    return entry_id
 
-    Integer 0 is a valid SillyTavern uid. Boolean False and other falsy
-    values are skipped so they fall through to the next candidate.
-    """
+
+def _entry_id_from_raw(raw: dict[str, Any], idx: int) -> tuple[str, bool]:
+    """Return the preferred ID and whether the legacy winner was whitespace."""
+    skipped_blank_id = False
     for field in ("uid", "id", "key"):
         value = raw.get(field)
-        if _is_usable_entry_id(value):
-            return value
-    return f"entry_{idx}"
+        if not _is_usable_entry_id(value):
+            continue
+        if isinstance(value, str) and not value.strip():
+            skipped_blank_id = True
+            continue
+        return str(value), skipped_blank_id
+    return f"entry_{idx}", skipped_blank_id
 
 
 def _is_usable_entry_id(value: Any) -> bool:
-    """Return whether ``value`` can be kept as an entry id."""
+    """Return whether the legacy ID rules considered the alias present."""
     # bool 是 int 的子类，False == 0；必须先排除 False，再保留整数 0。
     if isinstance(value, bool):
         return value
