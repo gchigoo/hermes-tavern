@@ -251,13 +251,11 @@ def _is_usable_entry_id(value: Any) -> bool:
 
 
 def _tuple_strings(value: Any) -> tuple[str, ...]:
-    if value is None:
-        return ()
     if isinstance(value, str):
         return (value,) if value.strip() else ()
     if isinstance(value, list):
-        return tuple(str(item) for item in value if str(item).strip())
-    return (str(value),) if str(value).strip() else ()
+        return tuple(item for item in value if isinstance(item, str) and item.strip())
+    return ()
 
 
 def _int(value: Any, default: int) -> int:

@@ -409,6 +409,41 @@ def test_lorebook_imports_st_entries_dict_shape():
 
 
 @pytest.mark.parametrize(
+    ("raw_keys", "keys", "secondary_keys"),
+    (
+        pytest.param(
+            {
+                "keys": [None, " moon\t", {}, 42, "", "\u3000", ["nested"], "crater  "],
+                "key": "ignored primary alias",
+                "keysecondary": ["", " dusk ", False, None, "\t", {"text": "ignore"}, 7, "night"],
+                "filters": ["ignored secondary alias"],
+            },
+            (" moon\t", "crater  "),
+            (" dusk ", "night"),
+            id="mixed-lists",
+        ),
+        pytest.param(
+            {"keys": [], "key": " moon ", "filters": " dawn\t"},
+            (" moon ",),
+            (" dawn\t",),
+            id="scalar-aliases",
+        ),
+        pytest.param(
+            {"primary_keys": 8, "secondary_keys": {"text": "ignore"}},
+            (),
+            (),
+            id="invalid-scalars",
+        ),
+    ),
+)
+def test_lorebook_import_filters_invalid_keywords(raw_keys, keys, secondary_keys):
+    lorebook = import_st_lorebook_json({"entries": [{"content": "Lore.", **raw_keys}]})
+
+    assert lorebook.entries[0].keys == keys
+    assert lorebook.entries[0].secondary_keys == secondary_keys
+
+
+@pytest.mark.parametrize(
     ("flags", "expected"),
     (
         pytest.param({}, True, id="native-absence-defaults-enabled"),
