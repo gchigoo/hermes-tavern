@@ -58,7 +58,11 @@ def import_st_lorebook_json(
     entries_data = _extract_entries(data)
     name = default_name
     if isinstance(data, dict):
-        name = str(data.get("name") or data.get("world_info_name") or default_name)
+        for field in ("name", "world_info_name"):
+            candidate = data.get(field)
+            if isinstance(candidate, str) and candidate.strip():
+                name = candidate
+                break
     entries = tuple(
         entry for idx, raw in enumerate(entries_data)
         if (entry := _entry_from_raw(raw, idx, source=source)) is not None

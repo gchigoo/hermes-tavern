@@ -306,6 +306,34 @@ def test_lorebook_import_title_aliases(aliases, expected):
     assert entry.raw == raw
 
 
+@pytest.mark.parametrize(
+    ("aliases", "expected"),
+    (
+        pytest.param(
+            {"name": " \t", "world_info_name": "  Legacy Atlas  "},
+            "  Legacy Atlas  ",
+            id="blank-primary-uses-padded-legacy",
+        ),
+        pytest.param(
+            {"name": ["Malformed"], "world_info_name": 12},
+            "Default Atlas",
+            id="malformed-aliases-use-default",
+        ),
+        pytest.param(
+            {"name": "  Primary Atlas  ", "world_info_name": "Legacy Atlas"},
+            "  Primary Atlas  ",
+            id="padded-primary-wins",
+        ),
+    ),
+)
+def test_lorebook_import_name_aliases(aliases, expected):
+    raw = {"entries": [{"content": "The library opens at dawn."}], **aliases}
+    lorebook = import_st_lorebook_json(raw, default_name="Default Atlas")
+
+    assert lorebook.name == expected
+    assert lorebook.raw == raw
+
+
 def test_lorebook_imports_st_entries_dict_shape():
     lorebook = import_st_lorebook_json({
         "name": "Atlas",
