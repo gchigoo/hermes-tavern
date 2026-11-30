@@ -434,6 +434,43 @@ def test_lorebook_imports_st_entries_dict_shape():
             (),
             id="invalid-scalars",
         ),
+        pytest.param(
+            {
+                "keys": "\u3000\t",
+                "key": " moon ",
+                "primary_keys": ["ignored primary alias"],
+                "secondary_keys": [None, "\n"],
+                "keysecondary": [" dusk "],
+                "filters": "ignored secondary alias",
+            },
+            (" moon ",),
+            (" dusk ",),
+            id="unusable-first-aliases",
+        ),
+        pytest.param(
+            {
+                "keys": {"text": "ignore"},
+                "key": [None, "\t"],
+                "primary_keys": [" crater "],
+                "secondary_keys": ["night"],
+                "keysecondary": "ignored second alias",
+                "filters": "ignored third alias",
+            },
+            (" crater ",),
+            ("night",),
+            id="third-primary-and-first-secondary",
+        ),
+        pytest.param(
+            {
+                "keys": ["moon"],
+                "secondary_keys": True,
+                "keysecondary": " \u3000",
+                "filters": " dawn\t",
+            },
+            ("moon",),
+            (" dawn\t",),
+            id="first-primary-and-third-secondary",
+        ),
     ),
 )
 def test_lorebook_import_filters_invalid_keywords(raw_keys, keys, secondary_keys):

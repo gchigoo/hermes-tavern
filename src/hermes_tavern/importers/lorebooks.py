@@ -211,8 +211,8 @@ def _entry_from_raw(raw: dict[str, Any], idx: int, *, source: str) -> ImportedLo
         id=entry_id,
         title=title,
         content=content,
-        keys=_tuple_strings(raw.get("keys") or raw.get("key") or raw.get("primary_keys")),
-        secondary_keys=_tuple_strings(raw.get("secondary_keys") or raw.get("keysecondary") or raw.get("filters")),
+        keys=_first_usable_keywords(raw, "keys", "key", "primary_keys"),
+        secondary_keys=_first_usable_keywords(raw, "secondary_keys", "keysecondary", "filters"),
         enabled=enabled,
         constant=_legacy_or(raw, "constant", "always_active"),
         regex=_legacy_or(raw, "regex", "use_regex"),
@@ -248,6 +248,14 @@ def _is_usable_entry_id(value: Any) -> bool:
     if isinstance(value, int):
         return True
     return bool(value)
+
+
+def _first_usable_keywords(raw: dict[str, Any], *fields: str) -> tuple[str, ...]:
+    for field in fields:
+        keywords = _tuple_strings(raw.get(field))
+        if keywords:
+            return keywords
+    return ()
 
 
 def _tuple_strings(value: Any) -> tuple[str, ...]:
