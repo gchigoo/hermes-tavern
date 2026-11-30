@@ -334,6 +334,64 @@ def test_lorebook_import_name_aliases(aliases, expected):
     assert lorebook.raw == raw
 
 
+@pytest.mark.parametrize(
+    ("raw", "expected"),
+    (
+        pytest.param(
+            {
+                "entries": "invalid",
+                "world_info": [{"content": "World lore."}],
+                "items": [{"content": "Item lore."}],
+            },
+            [("entry_0", "World lore.")],
+            id="invalid-primary-container",
+        ),
+        pytest.param(
+            {
+                "entries": [None, "invalid"],
+                "world_info": {
+                    "z": {"content": "First lore."},
+                    "ignored": 12,
+                    "a": {"uid": "explicit", "text": "  Second lore.  "},
+                },
+            },
+            [("z", "First lore."), ("explicit", "  Second lore.  ")],
+            id="primary-list-without-records",
+        ),
+        pytest.param(
+            {
+                "entries": {"ignored": "invalid"},
+                "world_info": [None],
+                "items": [{"content": "Item lore."}],
+            },
+            [("entry_0", "Item lore.")],
+            id="final-alias",
+        ),
+        pytest.param(
+            {
+                "entries": [None, {"content": "Primary lore."}],
+                "world_info": [{"content": "World lore."}],
+                "items": [{"content": "Item lore."}],
+            },
+            [("entry_0", "Primary lore.")],
+            id="valid-primary-wins",
+        ),
+        pytest.param(
+            {
+                "entries": [{"content": "   "}],
+                "world_info": [{"content": "World lore."}],
+            },
+            [],
+            id="record-with-unusable-content-keeps-primary",
+        ),
+    ),
+)
+def test_lorebook_import_selects_first_alias_with_dict_records(raw, expected):
+    book = import_st_lorebook_json(raw)
+
+    assert [(entry.id, entry.content) for entry in book.entries] == expected
+
+
 def test_lorebook_imports_st_entries_dict_shape():
     lorebook = import_st_lorebook_json({
         "name": "Atlas",

@@ -134,16 +134,20 @@ def _extract_entries(data: dict[str, Any] | list[Any]) -> list[dict[str, Any]]:
         return [item for item in data if isinstance(item, dict)]
     if not isinstance(data, dict):
         return []
-    entries = data.get("entries") or data.get("world_info") or data.get("items")
-    if isinstance(entries, dict):
-        result = []
-        for uid, entry in entries.items():
-            if isinstance(entry, dict):
-                merged = {"uid": uid, **entry}
-                result.append(merged)
-        return result
-    if isinstance(entries, list):
-        return [item for item in entries if isinstance(item, dict)]
+    for alias in ("entries", "world_info", "items"):
+        entries = data.get(alias)
+        if isinstance(entries, dict):
+            records = [
+                {"uid": uid, **entry}
+                for uid, entry in entries.items()
+                if isinstance(entry, dict)
+            ]
+        elif isinstance(entries, list):
+            records = [item for item in entries if isinstance(item, dict)]
+        else:
+            continue
+        if records:
+            return records
     return []
 
 
