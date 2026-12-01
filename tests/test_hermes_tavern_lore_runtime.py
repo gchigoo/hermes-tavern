@@ -100,6 +100,27 @@ async def test_lore_runtime_import_file_errors_leave_storage_empty(tmp_path, rel
 
 
 @pytest.mark.asyncio
+async def test_lore_runtime_import_deeply_nested_json_preserves_storage(tmp_path):
+    path = tmp_path / "deep.json"
+    depth = sys.getrecursionlimit() + 1
+    path.write_text("[" * depth + "null" + "]" * depth, encoding="utf-8")
+    store = TavernStore(tmp_path / "tavern.sqlite3")
+    existing_id = store.save_lorebook(import_st_lorebook_json({"name": "Atlas", "entries": []}))
+    existing_lorebooks = store.list_lorebooks()
+    existing_last = store.get_lorebook("last")
+    assert existing_last is not None and existing_last["id"] == existing_id
+    runtime = TavernRuntime(store)
+
+    response = await runtime.handle_command(
+        RPCommand("lore", ["import", str(path)], "/rp lore import"), Event(),
+    )
+
+    assert response == "Lorebook import failed: JSON is nested too deeply. Reduce nesting and try again."
+    assert store.list_lorebooks() == existing_lorebooks
+    assert store.get_lorebook("last") == existing_last
+
+
+@pytest.mark.asyncio
 async def test_lore_runtime_import_permission_error_leaves_storage_empty(tmp_path, monkeypatch):
     path = tmp_path / "atlas.json"
     path.write_text('{"name": "Atlas", "entries": []}', encoding="utf-8")

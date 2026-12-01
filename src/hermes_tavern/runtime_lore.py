@@ -191,6 +191,8 @@ def lore_import(runtime: Any, command: RPCommand, event: Any) -> str:
         return "Lorebook import failed: save the file as UTF-8 and try again."
     except json.JSONDecodeError as exc:
         return f"Lorebook import failed: invalid JSON at line {exc.lineno}, column {exc.colno}."
+    except RecursionError:
+        return "Lorebook import failed: JSON is nested too deeply. Reduce nesting and try again."
     except ValueError as exc:
         return f"Lorebook import failed: {exc}"
     except OSError:
