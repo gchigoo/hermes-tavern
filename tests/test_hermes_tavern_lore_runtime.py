@@ -765,10 +765,25 @@ async def test_lore_runtime_inspect_and_debug_tolerate_bad_key_json(tmp_path):
                 keys=("nonarray-key",),
                 secondary_keys=("nonarray-secondary",),
             ),
+            ImportedLorebookEntry(
+                id="DeepPrimaryKeys",
+                title="DeepPrimaryKeys",
+                content="DeepPrimaryKeys content",
+                keys=("deep-primary-key",),
+            ),
+            ImportedLorebookEntry(
+                id="DeepSecondaryKeys",
+                title="DeepSecondaryKeys",
+                content="DeepSecondaryKeys content",
+                keys=("valid-primary-key",),
+                secondary_keys=("deep-secondary-key",),
+            ),
         ),
         id="key-guard",
     )
     lorebook_id = store.save_lorebook(lorebook)
+    depth = sys.getrecursionlimit() + 100
+    deep_keys = "[" * depth + '"deep-key"' + "]" * depth
     with store.connect() as conn:
         malformed = conn.execute(
             "UPDATE lorebook_entries SET keys_json = ?, secondary_keys_json = ? WHERE lorebook_id = ? AND keys_json LIKE ?",
@@ -778,8 +793,18 @@ async def test_lore_runtime_inspect_and_debug_tolerate_bad_key_json(tmp_path):
             "UPDATE lorebook_entries SET keys_json = ?, secondary_keys_json = ? WHERE lorebook_id = ? AND keys_json LIKE ?",
             ('{"ok":true}', '"nonarray-token"', lorebook_id, "%nonarray-key%"),
         )
+        deep_primary = conn.execute(
+            "UPDATE lorebook_entries SET keys_json = ? WHERE lorebook_id = ? AND title = ?",
+            (deep_keys, lorebook_id, "DeepPrimaryKeys"),
+        )
+        deep_secondary = conn.execute(
+            "UPDATE lorebook_entries SET secondary_keys_json = ? WHERE lorebook_id = ? AND title = ?",
+            (deep_keys, lorebook_id, "DeepSecondaryKeys"),
+        )
         assert malformed.rowcount == 1
         assert nonarray.rowcount == 1
+        assert deep_primary.rowcount == 1
+        assert deep_secondary.rowcount == 1
     store.set_session_lorebook(session_key, lorebook_id)
 
     inspected = await runtime.handle_command(
@@ -788,15 +813,16 @@ async def test_lore_runtime_inspect_and_debug_tolerate_bad_key_json(tmp_path):
     )
     debug = await runtime.handle_command(RPCommand("lore", ["debug"], "/rp lore debug"), Event())
 
-    assert "HealthyMoon" in inspected
-    assert "HealthyMoon" in debug
+    assert "HealthyMoon [enabled]: keys=[HealthyMoon]" in inspected
+    assert "HealthyMoon: enabled, keys=['HealthyMoon']" in debug
     assert "Traceback" not in inspected
     assert "Traceback" not in debug
     assert "secondary=" not in inspected
-    assert "keys=['HealthyMoon']" in debug
-    for title in ("MalformedKeys", "NonArrayKeys"):
+    for title in ("MalformedKeys", "NonArrayKeys", "DeepPrimaryKeys"):
         assert f"{title} [enabled]: keys=[none]" in inspected
         assert f"{title}: enabled, keys=[]" in debug
+    assert "DeepSecondaryKeys [enabled]: keys=[valid-primary-key]" in inspected
+    assert "DeepSecondaryKeys: enabled, keys=['valid-primary-key']" in debug
 
 
 @pytest.mark.asyncio

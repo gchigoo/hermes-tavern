@@ -71,7 +71,7 @@ def _safe_lore_keys(value: Any) -> list[str]:
     if isinstance(value, str):
         try:
             value = json.loads(value)
-        except (TypeError, ValueError, json.JSONDecodeError):
+        except (TypeError, ValueError, json.JSONDecodeError, RecursionError):
             return []
     if not isinstance(value, list):
         return []
