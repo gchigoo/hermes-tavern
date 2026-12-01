@@ -113,7 +113,7 @@ def _coerce_lorebook_raw_payload(lorebook: dict[str, Any]) -> dict[str, Any] | N
     if isinstance(raw_json, str):
         try:
             parsed = json.loads(raw_json)
-        except (TypeError, ValueError, json.JSONDecodeError):
+        except (TypeError, ValueError, json.JSONDecodeError, RecursionError):
             return None
         return parsed if isinstance(parsed, dict) else None
     return None
