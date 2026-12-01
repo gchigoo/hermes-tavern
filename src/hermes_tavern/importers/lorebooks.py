@@ -46,6 +46,8 @@ def import_lorebook_file(path: str | Path) -> ImportedLorebook:
         label="Lorebook file",
     )
     data = json.loads(lore_path.read_text(encoding="utf-8-sig"))
+    if not isinstance(data, (dict, list)):
+        raise ValueError("Lorebook JSON must contain an object or an array.")
     return import_st_lorebook_json(data, default_name=lore_path.stem, source=str(lore_path))
 
 

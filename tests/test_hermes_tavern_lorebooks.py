@@ -848,6 +848,31 @@ def test_lorebook_import_non_finite_probability_falls_back(field, value):
     assert book.entries[0].probability == 1.0
 
 
+@pytest.mark.parametrize("value", (None, True, False, 42, 1.5, "lorebook"))
+def test_lorebook_file_import_rejects_scalar_json(tmp_path, value):
+    path = tmp_path / "scalar.json"
+    path.write_text(json.dumps(value), encoding="utf-8")
+
+    with pytest.raises(ValueError) as error:
+        import_lorebook_file(path)
+    assert str(error.value) == "Lorebook JSON must contain an object or an array."
+
+
+def test_lorebook_file_import_json_array(tmp_path):
+    entries = [{"comment": "Moon", "content": "Moon lore.", "keys": ["moon"]}]
+    path = tmp_path / "array-lorebook.json"
+    path.write_text(json.dumps(entries), encoding="utf-8")
+
+    book = import_lorebook_file(path)
+
+    assert book.name == "array-lorebook"
+    assert book.source == str(path)
+    assert book.raw == {"entries": entries}
+    assert [(entry.title, entry.content, entry.keys) for entry in book.entries] == [
+        ("Moon", "Moon lore.", ("moon",)),
+    ]
+
+
 @pytest.mark.parametrize("encoding", ("utf-8", "utf-8-sig"))
 def test_lorebook_file_import_unicode_json(tmp_path, encoding):
     """UTF-8 and UTF-8-SIG lorebook files keep Unicode fields and no leading BOM."""
