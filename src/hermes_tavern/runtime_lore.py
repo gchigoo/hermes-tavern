@@ -189,6 +189,10 @@ def lore_import(runtime: Any, command: RPCommand, event: Any) -> str:
         return f"Lorebook file not found: {path}"
     except UnicodeDecodeError:
         return "Lorebook import failed: save the file as UTF-8 and try again."
+    except json.JSONDecodeError as exc:
+        return f"Lorebook import failed: invalid JSON at line {exc.lineno}, column {exc.colno}."
+    except ValueError as exc:
+        return f"Lorebook import failed: {exc}"
     except OSError:
         return "Lorebook import failed: unable to read the file."
     lorebook_id = runtime.store.save_lorebook(lorebook)

@@ -78,10 +78,14 @@ async def test_lore_runtime_import_list_use_test_debug(tmp_path):
         ("missing.json", "Lorebook file not found: {path}"),
         ("invalid-utf8.json/child.json", "Lorebook file not found: {path}"),
         ("invalid-utf8.json", "Lorebook import failed: save the file as UTF-8 and try again."),
+        ("malformed.json", "Lorebook import failed: invalid JSON at line 2, column 3."),
+        ("scalar.json", "Lorebook import failed: Lorebook JSON must contain an object or an array."),
     ],
 )
 async def test_lore_runtime_import_file_errors_leave_storage_empty(tmp_path, relative_path, message):
     (tmp_path / "invalid-utf8.json").write_bytes(b"\xff")
+    (tmp_path / "malformed.json").write_text("{\n  broken}", encoding="utf-8")
+    (tmp_path / "scalar.json").write_text("null", encoding="utf-8")
     path = tmp_path / relative_path
     store = TavernStore(tmp_path / "tavern.sqlite3")
     runtime = TavernRuntime(store)
