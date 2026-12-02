@@ -1040,15 +1040,20 @@ def test_lorebook_matcher_handles_deeply_nested_keys(key_field, raw_json, matche
     assert [(item.entry_id, item.reason) for item in result.excluded] == expected_exclusions
 
 
-def test_lorebook_matcher_non_finite_probability_defaults_to_certain_and_zero_excludes():
+@pytest.mark.parametrize(
+    "probability",
+    (float("-inf"), 10**400, -(10**400)),
+    ids=("negative-infinity", "positive-overflow", "negative-overflow"),
+)
+def test_lorebook_matcher_invalid_probability_defaults_to_certain_and_zero_excludes(probability):
     result = match_lorebook_entries(
         [
             {
-                "id": "negative-infinity",
-                "title": "Negative infinity",
-                "content": "Non-finite lore",
+                "id": "invalid",
+                "title": "Invalid probability",
+                "content": "Lore with invalid probability",
                 "constant": True,
-                "probability": float("-inf"),
+                "probability": probability,
             },
             {
                 "id": "zero",
@@ -1061,7 +1066,7 @@ def test_lorebook_matcher_non_finite_probability_defaults_to_certain_and_zero_ex
         "",
     )
 
-    assert [item.entry_id for item in result.matches] == ["negative-infinity"]
+    assert [item.entry_id for item in result.matches] == ["invalid"]
     assert [(item.entry_id, item.reason) for item in result.excluded] == [
         ("zero", "probability=0"),
     ]

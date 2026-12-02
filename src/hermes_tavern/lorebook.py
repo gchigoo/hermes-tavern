@@ -231,6 +231,6 @@ def _int(value: Any, default: int) -> int:
 def _float(value: Any, default: float) -> float:
     try:
         result = float(value)
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
         return default
     return result if math.isfinite(result) else default
