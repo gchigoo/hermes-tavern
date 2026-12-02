@@ -145,8 +145,11 @@ def _stored_flag_is_false(raw: Any, flag: str) -> bool:
 def _entry_matches(row: dict[str, Any], haystack: str, haystack_lower: str) -> tuple[bool, str]:
     if _legacy_or(row, "constant", "always_active"):
         return True, "constant"
-    keys = _keys(row.get("keys_json") or row.get("keys"))
-    secondary = _keys(row.get("secondary_keys_json") or row.get("secondary_keys"))
+    try:
+        keys = _keys(row.get("keys_json") or row.get("keys"))
+        secondary = _keys(row.get("secondary_keys_json") or row.get("secondary_keys"))
+    except RecursionError:
+        return False, "invalid key nesting"
     if not keys:
         return False, "no keys"
     regex = _legacy_or(row, "regex", "use_regex")

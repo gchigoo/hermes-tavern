@@ -1,4 +1,5 @@
 import json
+import sys
 from dataclasses import asdict
 
 import pytest
@@ -947,6 +948,22 @@ def test_lorebook_matcher_reports_matches_and_exclusions():
 
     assert [m.name for m in modules] == ["lore:Moon", "lore:Always"]
     assert any(ex.title == "Sun" and ex.reason == "probability=0" for ex in result.excluded)
+
+
+@pytest.mark.parametrize("key_field", ("keys_json", "secondary_keys_json"))
+def test_lorebook_matcher_excludes_entries_with_deeply_nested_keys(key_field):
+    depth = sys.getrecursionlimit() + 1
+    nested_json = "[" * depth + '"moon"' + "]" * depth
+    broken = {"id": "broken", "content": "Broken lore", "keys_json": '["moon"]'}
+    broken[key_field] = nested_json
+    healthy = {"id": "healthy", "content": "Healthy lore", "keys_json": '["moon"]'}
+
+    result = match_lorebook_entries([broken, healthy], "The moon rises.")
+
+    assert [item.entry_id for item in result.matches] == ["healthy"]
+    assert [(item.entry_id, item.reason) for item in result.excluded] == [
+        ("broken", "invalid key nesting"),
+    ]
 
 
 def test_lorebook_matcher_non_finite_probability_defaults_to_certain_and_zero_excludes():
