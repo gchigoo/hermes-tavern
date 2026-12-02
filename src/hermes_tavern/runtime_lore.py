@@ -12,7 +12,7 @@ from hermes_tavern.identity import session_key_from_event
 from hermes_tavern.import_policy import resolve_import_path
 from hermes_tavern.importers.lorebooks import import_lorebook_file
 from hermes_tavern.importers.presets import coerce_legacy_enabled
-from hermes_tavern.lorebook import match_lorebook_entries
+from hermes_tavern.lorebook import match_lorebook_entries, stored_flag_is_false
 from hermes_tavern.runtime_utils import mobile_preview
 
 
@@ -122,21 +122,22 @@ def _coerce_lorebook_raw_payload(lorebook: dict[str, Any]) -> dict[str, Any] | N
 def _normalize_lorebook_payload(lorebook: dict[str, Any], entries: list[dict[str, Any]]) -> dict[str, Any]:
     normalized_entries = []
     for row in entries:
-        normalized_entries.append(
-            {
-                "title": row.get("title", ""),
-                "content": row.get("content", ""),
-                "keys": _safe_lore_keys(row.get("keys_json")),
-                "secondary_keys": _safe_lore_keys(row.get("secondary_keys_json")),
-                "enabled": _as_bool(row.get("enabled")),
-                "constant": _as_bool(row.get("constant")),
-                "regex": _as_bool(row.get("regex")),
-                "position": row.get("position", ""),
-                "insertion_order": _as_number(row.get("insertion_order"), 0),
-                "priority": _as_number(row.get("priority"), 0),
-                "probability": _as_number(row.get("probability"), 1.0),
-            }
-        )
+        entry = {
+            "title": row.get("title", ""),
+            "content": row.get("content", ""),
+            "keys": _safe_lore_keys(row.get("keys_json")),
+            "secondary_keys": _safe_lore_keys(row.get("secondary_keys_json")),
+            "enabled": _as_bool(row.get("enabled")),
+            "constant": _as_bool(row.get("constant")),
+            "regex": _as_bool(row.get("regex")),
+            "position": row.get("position", ""),
+            "insertion_order": _as_number(row.get("insertion_order"), 0),
+            "priority": _as_number(row.get("priority"), 0),
+            "probability": _as_number(row.get("probability"), 1.0),
+        }
+        if stored_flag_is_false(row.get("raw_json"), "selective"):
+            entry["selective"] = False
+        normalized_entries.append(entry)
     return {
         "name": lorebook.get("name", ""),
         "source": lorebook.get("source", ""),

@@ -641,6 +641,50 @@ async def test_lore_runtime_fallback_round_trips_legacy_flags(tmp_path, monkeypa
 
 
 @pytest.mark.asyncio
+async def test_lore_runtime_fallback_round_trips_selective_filter(tmp_path, monkeypatch):
+    monkeypatch.setenv("HERMES_HOME", str(tmp_path / "hermes_home"))
+    store = TavernStore(tmp_path / "selective.sqlite3")
+    lorebook_id = store.save_lorebook(ImportedLorebook(
+        name="Selective Filters",
+        source="test",
+        raw=["legacy"],
+        entries=tuple(
+            ImportedLorebookEntry(
+                id=str(index), title=title, content=f"{title} lore.",
+                keys=("moon",), secondary_keys=("night",), raw=raw,
+            )
+            for index, (title, raw) in enumerate([
+                ("Disabled", {"selective": False}),
+                ("Active", {"selective": True}),
+                ("Default", {}),
+                ("String false", {"selective": "false"}),
+            ])
+        ),
+    ))
+
+    rows = store.list_lorebook_entries(lorebook_id)
+    assert [match.title for match in match_lorebook_entries(rows, "moon").matches] == ["Disabled"]
+    exported = await TavernRuntime(store).handle_command(
+        RPCommand("lore", ["export", lorebook_id], f"/rp lore export {lorebook_id}"), Event(),
+    )
+    export_path = _extract_export_path(exported)
+    reread_store = TavernStore(tmp_path / "reread.sqlite3")
+    imported = await TavernRuntime(reread_store).handle_command(
+        RPCommand("lore", ["import", str(export_path)], "/rp lore import"), Event(),
+    )
+    assert "Imported ST lorebook: Selective Filters" in imported
+    reread_rows = reread_store.list_lorebook_entries(reread_store.get_lorebook("last")["id"])
+    assert [match.title for match in match_lorebook_entries(reread_rows, "moon").matches] == ["Disabled"]
+    assert {match.title for match in match_lorebook_entries(reread_rows, "moon night").matches} == {
+        "Disabled", "Active", "Default", "String false",
+    }
+    entries = json.loads(export_path.read_text(encoding="utf-8"))["entries"]
+    assert {entry["title"]: entry["selective"] for entry in entries if "selective" in entry} == {
+        "Disabled": False,
+    }
+
+
+@pytest.mark.asyncio
 async def test_lore_runtime_export_preserves_unknown_flag_defaults(tmp_path, monkeypatch):
     monkeypatch.setenv("HERMES_HOME", str(tmp_path / "hermes_home"))
     store = TavernStore(tmp_path / "tavern.sqlite3")

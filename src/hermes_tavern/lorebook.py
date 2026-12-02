@@ -72,7 +72,7 @@ def match_lorebook_entries(
             continue
         probability = _float(row.get("probability"), 1.0)
         # Earlier imports stored the chance even when the world-info roll was off.
-        if probability < 1 and _stored_flag_is_false(row.get("raw_json"), "useProbability"):
+        if probability < 1 and stored_flag_is_false(row.get("raw_json"), "useProbability"):
             probability = 1.0
         if probability <= 0:
             excluded.append(LoreMatch(entry_id, title, False, "probability=0"))
@@ -133,7 +133,7 @@ def modules_from_lore_matches(result: LoreMatchResult) -> list[PromptModule]:
     return [match.module for match in result.matches if match.module is not None]
 
 
-def _stored_flag_is_false(raw: Any, flag: str) -> bool:
+def stored_flag_is_false(raw: Any, flag: str) -> bool:
     if isinstance(raw, str):
         try:
             raw = json.loads(raw)
@@ -152,7 +152,7 @@ def _entry_matches(row: dict[str, Any], haystack: str, haystack_lower: str) -> t
     try:
         secondary = _keys(row.get("secondary_keys_json") or row.get("secondary_keys"))
     except RecursionError:
-        if not _stored_flag_is_false(row.get("raw_json"), "selective"):
+        if not stored_flag_is_false(row.get("raw_json"), "selective"):
             return False, "invalid key nesting"
         secondary = ()
     if not keys:
@@ -163,7 +163,7 @@ def _entry_matches(row: dict[str, Any], haystack: str, haystack_lower: str) -> t
         if primary_detail:
             return False, primary_detail
         return False, "no primary key match"
-    if secondary and not _stored_flag_is_false(row.get("raw_json"), "selective"):
+    if secondary and not stored_flag_is_false(row.get("raw_json"), "selective"):
         secondary_matched, secondary_detail = _any_key_matches(
             secondary, haystack, haystack_lower, regex
         )
