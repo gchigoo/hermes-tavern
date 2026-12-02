@@ -685,6 +685,50 @@ async def test_lore_runtime_fallback_round_trips_selective_filter(tmp_path, monk
 
 
 @pytest.mark.asyncio
+async def test_lore_runtime_fallback_round_trips_disabled_probability(tmp_path, monkeypatch):
+    monkeypatch.setenv("HERMES_HOME", str(tmp_path / "hermes_home"))
+    store = TavernStore(tmp_path / "rolls.sqlite3")
+    lorebook_id = store.save_lorebook(ImportedLorebook(
+        name="Probability Rolls",
+        source="test",
+        raw=["legacy"],
+        entries=tuple(
+            ImportedLorebookEntry(
+                id=str(index), title=title, content=f"{title} lore.",
+                keys=("moon",), probability=0.0, raw=raw,
+            )
+            for index, (title, raw) in enumerate([
+                ("Disabled", {"useProbability": False}),
+                ("Active", {"useProbability": True}),
+                ("Default", {}),
+                ("String false", {"useProbability": "false"}),
+            ])
+        ),
+    ))
+
+    rows = store.list_lorebook_entries(lorebook_id)
+    assert [match.title for match in match_lorebook_entries(rows, "moon").matches] == ["Disabled"]
+    exported = await TavernRuntime(store).handle_command(
+        RPCommand("lore", ["export", lorebook_id], f"/rp lore export {lorebook_id}"), Event(),
+    )
+    export_path = _extract_export_path(exported)
+    reread_store = TavernStore(tmp_path / "reread.sqlite3")
+    imported = await TavernRuntime(reread_store).handle_command(
+        RPCommand("lore", ["import", str(export_path)], "/rp lore import"), Event(),
+    )
+    assert "Imported ST lorebook: Probability Rolls" in imported
+    reread_rows = reread_store.list_lorebook_entries(reread_store.get_lorebook("last")["id"])
+    assert [match.title for match in match_lorebook_entries(reread_rows, "moon").matches] == ["Disabled"]
+
+    entries = {entry["title"]: entry for entry in json.loads(export_path.read_text(encoding="utf-8"))["entries"]}
+    assert {title: entry["probability"] for title, entry in entries.items()} == {
+        "Disabled": 0.0, "Active": 0.0, "Default": 0.0, "String false": 0.0,
+    }
+    assert {title for title, entry in entries.items() if "useProbability" in entry} == {"Disabled"}
+    assert entries["Disabled"]["useProbability"] is False
+
+
+@pytest.mark.asyncio
 async def test_lore_runtime_export_preserves_unknown_flag_defaults(tmp_path, monkeypatch):
     monkeypatch.setenv("HERMES_HOME", str(tmp_path / "hermes_home"))
     store = TavernStore(tmp_path / "tavern.sqlite3")

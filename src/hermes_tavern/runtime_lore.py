@@ -137,6 +137,8 @@ def _normalize_lorebook_payload(lorebook: dict[str, Any], entries: list[dict[str
         }
         if stored_flag_is_false(row.get("raw_json"), "selective"):
             entry["selective"] = False
+        if stored_flag_is_false(row.get("raw_json"), "useProbability"):
+            entry["useProbability"] = False
         normalized_entries.append(entry)
     return {
         "name": lorebook.get("name", ""),
