@@ -950,20 +950,71 @@ def test_lorebook_matcher_reports_matches_and_exclusions():
     assert any(ex.title == "Sun" and ex.reason == "probability=0" for ex in result.excluded)
 
 
-@pytest.mark.parametrize("key_field", ("keys_json", "secondary_keys_json"))
-def test_lorebook_matcher_excludes_entries_with_deeply_nested_keys(key_field):
+def test_lorebook_matcher_skips_raw_json_without_a_secondary_filter(tmp_path, monkeypatch):
+    store = TavernStore(tmp_path / "tavern.sqlite3")
+    lorebook = import_st_lorebook_json({
+        "name": "Atlas",
+        "entries": [
+            {"comment": "Moon", "content": "Moon lore", "keys": ["moon"]},
+            {"comment": "Sun", "content": "Sun lore", "keys": ["sun"]},
+            {
+                "comment": "Star",
+                "content": "Star lore",
+                "keys": ["star"],
+                "keysecondary": ["moon"],
+            },
+        ],
+    })
+    entries = store.list_lorebook_entries(store.save_lorebook(lorebook))
+    raw_payloads = {entry["raw_json"]: entry["title"] for entry in entries}
+    decoded_entries = []
+    loads = json.loads
+
+    def recording_loads(value, *args, **kwargs):
+        if isinstance(value, str) and value in raw_payloads:
+            decoded_entries.append(raw_payloads[value])
+        return loads(value, *args, **kwargs)
+
+    monkeypatch.setattr(json, "loads", recording_loads)
+    result = match_lorebook_entries(entries, "The moon rises.")
+
+    assert [item.title for item in result.matches] == ["Moon"]
+    assert {item.title: item.reason for item in result.excluded} == {
+        "Sun": "no primary key match",
+        "Star": "no primary key match",
+    }
+    assert decoded_entries == []
+
+
+@pytest.mark.parametrize(
+    ("key_field", "raw_json", "matched"),
+    [
+        pytest.param("keys_json", None, False, id="primary-default"),
+        pytest.param("keys_json", '{"selective": false}', False, id="primary-selective-off"),
+        pytest.param("secondary_keys_json", None, False, id="secondary-default"),
+        pytest.param("secondary_keys_json", '{"selective": true}', False, id="secondary-selective-on"),
+        pytest.param("secondary_keys_json", '{"selective": false}', True, id="secondary-selective-off"),
+    ],
+)
+def test_lorebook_matcher_handles_deeply_nested_keys(key_field, raw_json, matched):
     depth = sys.getrecursionlimit() + 1
     nested_json = "[" * depth + '"moon"' + "]" * depth
-    broken = {"id": "broken", "content": "Broken lore", "keys_json": '["moon"]'}
-    broken[key_field] = nested_json
+    entry = {"id": "nested", "content": "Lore with nested keys", "keys_json": '["moon"]'}
+    entry[key_field] = nested_json
+    if raw_json is not None:
+        entry["raw_json"] = raw_json
     healthy = {"id": "healthy", "content": "Healthy lore", "keys_json": '["moon"]'}
 
-    result = match_lorebook_entries([broken, healthy], "The moon rises.")
+    result = match_lorebook_entries([healthy, entry], "The moon rises.")
 
-    assert [item.entry_id for item in result.matches] == ["healthy"]
-    assert [(item.entry_id, item.reason) for item in result.excluded] == [
-        ("broken", "invalid key nesting"),
-    ]
+    expected_matches = [("healthy", "key match: moon")]
+    expected_exclusions = []
+    if matched:
+        expected_matches.append(("nested", "key match: moon"))
+    else:
+        expected_exclusions.append(("nested", "invalid key nesting"))
+    assert [(item.entry_id, item.reason) for item in result.matches] == expected_matches
+    assert [(item.entry_id, item.reason) for item in result.excluded] == expected_exclusions
 
 
 def test_lorebook_matcher_non_finite_probability_defaults_to_certain_and_zero_excludes():

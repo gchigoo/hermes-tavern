@@ -147,9 +147,14 @@ def _entry_matches(row: dict[str, Any], haystack: str, haystack_lower: str) -> t
         return True, "constant"
     try:
         keys = _keys(row.get("keys_json") or row.get("keys"))
-        secondary = _keys(row.get("secondary_keys_json") or row.get("secondary_keys"))
     except RecursionError:
         return False, "invalid key nesting"
+    try:
+        secondary = _keys(row.get("secondary_keys_json") or row.get("secondary_keys"))
+    except RecursionError:
+        if not _stored_flag_is_false(row.get("raw_json"), "selective"):
+            return False, "invalid key nesting"
+        secondary = ()
     if not keys:
         return False, "no keys"
     regex = _legacy_or(row, "regex", "use_regex")
