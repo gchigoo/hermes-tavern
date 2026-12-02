@@ -1,6 +1,7 @@
 import json
 import sys
 from dataclasses import asdict
+from unittest.mock import Mock
 
 import pytest
 
@@ -948,6 +949,28 @@ def test_lorebook_matcher_reports_matches_and_exclusions():
 
     assert [m.name for m in modules] == ["lore:Moon", "lore:Always"]
     assert any(ex.title == "Sun" and ex.reason == "probability=0" for ex in result.excluded)
+
+
+def test_lorebook_matcher_rolls_only_for_matching_entries():
+    rng = Mock()
+    rng.random.side_effect = [0.2, 0.8, 0.2]
+    entry = {"content": "Lore text", "keys": ["moon"], "probability": 0.5}
+    entries = [
+        {**entry, "id": "no-key-match", "keys": ["sun"]},
+        {**entry, "id": "activated"},
+        {**entry, "id": "roll-miss"},
+    ]
+
+    result = match_lorebook_entries(entries, "The moon rises.", rng=rng)
+
+    assert [(item.entry_id, item.reason) for item in result.matches] == [
+        ("activated", "key match: moon"),
+    ]
+    assert [(item.entry_id, item.reason) for item in result.excluded] == [
+        ("no-key-match", "no primary key match"),
+        ("roll-miss", "probability miss (0.5)"),
+    ]
+    assert rng.random.call_count == 2
 
 
 def test_lorebook_matcher_skips_raw_json_without_a_secondary_filter(tmp_path, monkeypatch):

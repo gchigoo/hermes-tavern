@@ -77,14 +77,14 @@ def match_lorebook_entries(
         if probability <= 0:
             excluded.append(LoreMatch(entry_id, title, False, "probability=0"))
             continue
+        matched, reason = _entry_matches(row, haystack, haystack_lower)
+        if not matched:
+            excluded.append(LoreMatch(entry_id, title, False, reason))
+            continue
         if probability < 1 and rng.random() > probability:
             excluded.append(LoreMatch(entry_id, title, False, f"probability miss ({probability:g})"))
             continue
-        matched, reason = _entry_matches(row, haystack, haystack_lower)
-        if matched:
-            candidates.append((row, reason))
-        else:
-            excluded.append(LoreMatch(entry_id, title, False, reason))
+        candidates.append((row, reason))
 
     candidates.sort(
         key=lambda item: (
