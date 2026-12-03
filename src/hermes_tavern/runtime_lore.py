@@ -91,9 +91,16 @@ def _as_status_bool(value: Any) -> bool:
 
 
 def _as_number(value: Any, default: int | float) -> int | float:
+    # SQLite may round a negative out-of-range integer to its minimum as a REAL.
+    # The exact minimum is preserved when SQLite returns it as an integer.
+    if isinstance(default, int) and isinstance(value, float):
+        if not -(2**63) < value < 2**63:
+            return default
     try:
         number = int(value) if isinstance(default, int) else float(value)
     except (TypeError, ValueError, OverflowError):
+        return default
+    if isinstance(number, int) and not -(2**63) <= number < 2**63:
         return default
     if isinstance(number, float) and not math.isfinite(number):
         return default

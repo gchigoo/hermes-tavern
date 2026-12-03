@@ -580,7 +580,19 @@ async def test_lore_runtime_fallback_round_trips_source_entry_ids(tmp_path, monk
 
 
 @pytest.mark.asyncio
-async def test_lore_runtime_export_fallback_defaults_nonfinite_and_overflow_numbers(tmp_path, monkeypatch):
+@pytest.mark.parametrize(
+    ("stored", "expected"),
+    [
+        ((float("inf"), 7, "Infinity"), (0, 7, 1.0)),
+        ((1e20, -1e20, 0.25), (0, 0, 0.25)),
+        ((str(2**63), str(-(2**63) - 1), 1e20), (0, 0, 1e20)),
+        ((-(2**63), 2**63 - 1, 0.0), (-(2**63), 2**63 - 1, 0.0)),
+        ((1.9, -1.9, 0.5), (1, -1, 0.5)),
+    ],
+)
+async def test_lore_runtime_export_fallback_defaults_nonfinite_and_overflow_numbers(
+    tmp_path, monkeypatch, stored, expected,
+):
     monkeypatch.setenv("HERMES_HOME", str(tmp_path / "hermes_home"))
     store = TavernStore(tmp_path / "tavern.sqlite3")
     runtime = TavernRuntime(store)
@@ -605,7 +617,7 @@ async def test_lore_runtime_export_fallback_defaults_nonfinite_and_overflow_numb
     with store.connect() as conn:
         conn.execute(
             "UPDATE lorebook_entries SET insertion_order = ?, priority = ?, probability = ? WHERE lorebook_id = ?",
-            (float("inf"), 7, "Infinity", lorebook_id),
+            (*stored, lorebook_id),
         )
 
     response = await runtime.handle_command(
@@ -614,9 +626,8 @@ async def test_lore_runtime_export_fallback_defaults_nonfinite_and_overflow_numb
     )
     data = json.loads(_extract_export_path(response).read_text(encoding="utf-8"))
 
-    assert data["entries"][0]["insertion_order"] == 0
-    assert data["entries"][0]["priority"] == 7
-    assert data["entries"][0]["probability"] == 1.0
+    entry = data["entries"][0]
+    assert (entry["insertion_order"], entry["priority"], entry["probability"]) == expected
 
 
 @pytest.mark.asyncio
