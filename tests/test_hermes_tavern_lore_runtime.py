@@ -262,6 +262,37 @@ async def test_lore_runtime_export_uses_raw_json(monkeypatch, tmp_path):
 
 
 @pytest.mark.asyncio
+async def test_lore_runtime_export_preserves_existing_file_when_replace_fails(tmp_path, monkeypatch):
+    monkeypatch.setenv("HERMES_HOME", str(tmp_path / "home"))
+    store = TavernStore(tmp_path / "tavern.sqlite3")
+    lorebook_id = store.save_lorebook(import_st_lorebook_json({"name": "Atlas", "entries": []}))
+    runtime = TavernRuntime(store)
+    command = RPCommand("lore", ["export", lorebook_id], f"/rp lore export {lorebook_id}")
+    event = Event()
+    path = _extract_export_path(await runtime.handle_command(command, event))
+    prior_bytes = b'{"name": "Previous Atlas", "entries": []}\n'
+    path.write_bytes(prior_bytes)
+
+    original_replace = Path.replace
+
+    def fail_export_replace(source, target):
+        if Path(target) == path:
+            assert source.parent == path.parent
+            assert source != path
+            assert source.is_file()
+            raise OSError("simulated export replace failure")
+        return original_replace(source, target)
+
+    monkeypatch.setattr(Path, "replace", fail_export_replace)
+
+    response = await runtime.handle_command(command, event)
+
+    assert response == "[Hermes Tavern: internal error]"
+    assert path.read_bytes() == prior_bytes
+    assert list(path.parent.iterdir()) == [path]
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize("nonfinite", [float("nan"), float("inf"), float("-inf")])
 async def test_lore_runtime_export_falls_back_for_nonfinite_raw_json(tmp_path, monkeypatch, nonfinite):
     monkeypatch.setenv("HERMES_HOME", str(tmp_path / "home"))

@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import json
 import math
+import tempfile
+from pathlib import Path
 from typing import Any
 
 from hermes_tavern.commands import RPCommand
@@ -182,7 +184,15 @@ def lore_export(runtime: Any, command: RPCommand) -> str:
     export_dir = get_hermes_home() / "plugins" / "hermes-tavern" / "exports" / "lorebooks"
     export_dir.mkdir(parents=True, exist_ok=True)
     export_path = export_dir / _lorebook_export_filename(lorebook["id"])
-    export_path.write_bytes(payload_bytes)
+    temp_path = None
+    try:
+        with tempfile.NamedTemporaryFile(delete=False, dir=export_dir) as temp_file:
+            temp_path = Path(temp_file.name)
+            temp_file.write(payload_bytes)
+        temp_path.replace(export_path)
+    finally:
+        if temp_path is not None:
+            temp_path.unlink(missing_ok=True)
 
     return f"Lorebook exported as JSON.\nfile: {export_path}\nMEDIA:\"{export_path}\""
 
