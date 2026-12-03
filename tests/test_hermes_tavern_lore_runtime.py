@@ -541,7 +541,21 @@ async def test_lore_runtime_export_fallback_payload_last_and_no_mutation(tmp_pat
 
 
 @pytest.mark.asyncio
-async def test_lore_runtime_fallback_round_trips_legacy_literal_keys(tmp_path, monkeypatch):
+@pytest.mark.parametrize(
+    ("stored_primary", "stored_secondary"),
+    [
+        pytest.param(" moon ", "night, sky", id="literal"),
+        pytest.param(json.dumps(" moon "), json.dumps("night, sky"), id="json-string"),
+        pytest.param(
+            json.dumps(json.dumps([" moon "])),
+            json.dumps(json.dumps(["night, sky"])),
+            id="double-encoded-array",
+        ),
+    ],
+)
+async def test_lore_runtime_fallback_round_trips_legacy_literal_keys(
+    tmp_path, monkeypatch, stored_primary, stored_secondary,
+):
     monkeypatch.setenv("HERMES_HOME", str(tmp_path / "hermes_home"))
     store = TavernStore(tmp_path / "tavern.sqlite3")
     runtime = TavernRuntime(store)
@@ -561,7 +575,7 @@ async def test_lore_runtime_fallback_round_trips_legacy_literal_keys(tmp_path, m
     with store.connect() as conn:
         conn.execute(
             "UPDATE lorebook_entries SET keys_json = ?, secondary_keys_json = ? WHERE lorebook_id = ?",
-            (primary, secondary, lorebook_id),
+            (stored_primary, stored_secondary, lorebook_id),
         )
 
     stored_entries = store.list_lorebook_entries(lorebook_id)

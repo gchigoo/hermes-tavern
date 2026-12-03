@@ -70,7 +70,7 @@ def lore_command(runtime: Any, command: RPCommand, event: Any) -> str:
 
 
 def _safe_lore_keys(value: Any, *, allow_legacy_literal: bool = False) -> list[str]:
-    if isinstance(value, str):
+    while isinstance(value, str):
         try:
             value = json.loads(value)
         except json.JSONDecodeError:
@@ -79,6 +79,8 @@ def _safe_lore_keys(value: Any, *, allow_legacy_literal: bool = False) -> list[s
             return []
         except (TypeError, ValueError, RecursionError):
             return []
+        if not allow_legacy_literal:
+            break
     if not isinstance(value, list):
         return []
     return [str(item) for item in value]
