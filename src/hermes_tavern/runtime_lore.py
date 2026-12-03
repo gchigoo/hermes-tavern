@@ -165,11 +165,16 @@ def lore_export(runtime: Any, command: RPCommand) -> str:
         return _lorebook_not_found(lore_ref)
 
     payload = _coerce_lorebook_raw_payload(lorebook)
-    if payload is None:
+    payload_text = None
+    if payload is not None:
+        try:
+            payload_text = json.dumps(payload, ensure_ascii=False, indent=2, allow_nan=False)
+        except (ValueError, TypeError, RecursionError):
+            payload_text = None
+    if payload_text is None:
         entries = runtime.store.list_lorebook_entries(lorebook["id"])
         payload = _normalize_lorebook_payload(lorebook, entries)
-
-    payload_text = json.dumps(payload, ensure_ascii=False, indent=2)
+        payload_text = json.dumps(payload, ensure_ascii=False, indent=2, allow_nan=False)
     export_dir = get_hermes_home() / "plugins" / "hermes-tavern" / "exports" / "lorebooks"
     export_dir.mkdir(parents=True, exist_ok=True)
     export_path = export_dir / _lorebook_export_filename(lorebook["id"])

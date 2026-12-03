@@ -262,6 +262,41 @@ async def test_lore_runtime_export_uses_raw_json(monkeypatch, tmp_path):
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("nonfinite", [float("nan"), float("inf"), float("-inf")])
+async def test_lore_runtime_export_falls_back_for_nonfinite_raw_json(tmp_path, monkeypatch, nonfinite):
+    monkeypatch.setenv("HERMES_HOME", str(tmp_path / "home"))
+    store = TavernStore(tmp_path / "tavern.sqlite3")
+    runtime = TavernRuntime(store)
+    lorebook_id = store.save_lorebook(
+        ImportedLorebook(
+            name="Moon Atlas",
+            source="test",
+            raw={"name": "Raw Atlas", "extension": {"layout": [{"weight": nonfinite}]}},
+            entries=(
+                ImportedLorebookEntry(
+                    id="persisted-moon", title="Moon", content="月亮的传说。", keys=("moon",)
+                ),
+            ),
+        )
+    )
+
+    response = await runtime.handle_command(
+        RPCommand("lore", ["export", lorebook_id], f"/rp lore export {lorebook_id}"), Event()
+    )
+
+    def reject_constant(value):
+        raise ValueError(f"Nonfinite JSON constant: {value}")
+
+    payload = json.loads(
+        _extract_export_path(response).read_text(encoding="utf-8"), parse_constant=reject_constant,
+    )
+    assert payload["name"] == "Moon Atlas"
+    assert [(entry["id"], entry["content"]) for entry in payload["entries"]] == [
+        ("persisted-moon", "月亮的传说。"),
+    ]
+
+
+@pytest.mark.asyncio
 async def test_lore_runtime_export_falls_back_for_deeply_nested_raw_json(tmp_path, monkeypatch):
     monkeypatch.setenv("HERMES_HOME", str(tmp_path / "home"))
     store = TavernStore(tmp_path / "tavern.sqlite3")
