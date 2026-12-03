@@ -1142,6 +1142,41 @@ async def test_lore_runtime_inspect_and_debug_tolerate_bad_key_json(tmp_path):
 
 
 @pytest.mark.asyncio
+async def test_lore_runtime_displays_legacy_encoded_key_arrays(tmp_path):
+    store = TavernStore(tmp_path / "tavern.sqlite3")
+    session_key = "telegram:chat:chat-1:thread:main:user:user-1"
+    store.start_session(session_key)
+    runtime = TavernRuntime(store)
+    lorebook_id = store.save_lorebook(
+        ImportedLorebook(
+            name="Encoded Keys",
+            source="test",
+            raw={"name": "Encoded Keys"},
+            entries=(ImportedLorebookEntry(id="encoded", title="Moon", content="Moon lore", keys=("moon",)),),
+            id="encoded-keys",
+        )
+    )
+    with store.connect() as conn:
+        updated = conn.execute(
+            "UPDATE lorebook_entries SET keys_json = ?, secondary_keys_json = ? WHERE lorebook_id = ?",
+            (json.dumps(json.dumps([" ", "moon"])), json.dumps(json.dumps(["tide", "\t"])), lorebook_id),
+        )
+        assert updated.rowcount == 1
+    store.set_session_lorebook(session_key, lorebook_id)
+
+    inspected = await runtime.handle_command(
+        RPCommand("lore", ["inspect", lorebook_id], "/rp lore inspect"), Event(),
+    )
+    debugged = await runtime.handle_command(RPCommand("lore", ["debug"], "/rp lore debug"), Event())
+
+    assert "Moon [enabled, secondary=1]: keys=[moon]" in inspected
+    assert "Moon: enabled, keys=['moon']" in debugged
+    entries = store.list_lorebook_entries(lorebook_id)
+    assert not match_lorebook_entries(entries, "moon").matches
+    assert [entry.title for entry in match_lorebook_entries(entries, "moon tide").matches] == ["Moon"]
+
+
+@pytest.mark.asyncio
 async def test_lore_runtime_inspect_handles_numeric_refs_pagination_and_invalid_decimals(tmp_path):
     store = TavernStore(tmp_path / "tavern.sqlite3")
     runtime = TavernRuntime(store)
