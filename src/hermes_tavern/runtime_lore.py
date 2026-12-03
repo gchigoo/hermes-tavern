@@ -165,20 +165,24 @@ def lore_export(runtime: Any, command: RPCommand) -> str:
         return _lorebook_not_found(lore_ref)
 
     payload = _coerce_lorebook_raw_payload(lorebook)
-    payload_text = None
+    payload_bytes = None
     if payload is not None:
         try:
-            payload_text = json.dumps(payload, ensure_ascii=False, indent=2, allow_nan=False)
+            payload_bytes = json.dumps(
+                payload, ensure_ascii=False, indent=2, allow_nan=False,
+            ).encode("utf-8")
         except (ValueError, TypeError, RecursionError):
-            payload_text = None
-    if payload_text is None:
+            payload_bytes = None
+    if payload_bytes is None:
         entries = runtime.store.list_lorebook_entries(lorebook["id"])
         payload = _normalize_lorebook_payload(lorebook, entries)
-        payload_text = json.dumps(payload, ensure_ascii=False, indent=2, allow_nan=False)
+        payload_bytes = json.dumps(
+            payload, ensure_ascii=False, indent=2, allow_nan=False,
+        ).encode("utf-8")
     export_dir = get_hermes_home() / "plugins" / "hermes-tavern" / "exports" / "lorebooks"
     export_dir.mkdir(parents=True, exist_ok=True)
     export_path = export_dir / _lorebook_export_filename(lorebook["id"])
-    export_path.write_text(payload_text, encoding="utf-8")
+    export_path.write_bytes(payload_bytes)
 
     return f"Lorebook exported as JSON.\nfile: {export_path}\nMEDIA:\"{export_path}\""
 

@@ -331,6 +331,39 @@ async def test_lore_runtime_export_falls_back_for_deeply_nested_raw_json(tmp_pat
 
 
 @pytest.mark.asyncio
+async def test_lore_runtime_export_falls_back_for_unpaired_surrogate_in_raw_json(tmp_path, monkeypatch):
+    monkeypatch.setenv("HERMES_HOME", str(tmp_path / "home"))
+    store = TavernStore(tmp_path / "tavern.sqlite3")
+    lorebook_id = store.save_lorebook(
+        ImportedLorebook(
+            name="Moon Atlas",
+            source="test",
+            raw={"name": "Raw Atlas"},
+            entries=(
+                ImportedLorebookEntry(
+                    id="persisted-moon", title="Moon", content="月亮的传说。", keys=("moon",)
+                ),
+            ),
+        )
+    )
+    raw_json = r'{"name":"Raw Atlas","extension":{"label":"\ud800"}}'
+    with store.connect() as conn:
+        conn.execute("UPDATE lorebooks SET raw_json = ? WHERE id = ?", (raw_json, lorebook_id))
+
+    response = await TavernRuntime(store).handle_command(
+        RPCommand("lore", ["export", lorebook_id], f"/rp lore export {lorebook_id}"), Event()
+    )
+
+    assert response.startswith("Lorebook exported as JSON.\n"), response
+    payload = json.loads(_extract_export_path(response).read_bytes().decode("utf-8"))
+    assert payload["name"] == "Moon Atlas"
+    assert [(entry["id"], entry["content"], entry["keys"]) for entry in payload["entries"]] == [
+        ("persisted-moon", "月亮的传说。", ["moon"]),
+    ]
+    assert store.get_lorebook(lorebook_id)["raw_json"] == raw_json
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize(
     ("use_probability", "percent", "expected_probability"),
     [
