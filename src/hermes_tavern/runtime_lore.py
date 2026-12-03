@@ -69,11 +69,15 @@ def lore_command(runtime: Any, command: RPCommand, event: Any) -> str:
     )
 
 
-def _safe_lore_keys(value: Any) -> list[str]:
+def _safe_lore_keys(value: Any, *, allow_legacy_literal: bool = False) -> list[str]:
     if isinstance(value, str):
         try:
             value = json.loads(value)
-        except (TypeError, ValueError, json.JSONDecodeError, RecursionError):
+        except json.JSONDecodeError:
+            if allow_legacy_literal and value.strip():
+                return [value]
+            return []
+        except (TypeError, ValueError, RecursionError):
             return []
     if not isinstance(value, list):
         return []
@@ -135,8 +139,10 @@ def _normalize_lorebook_payload(lorebook: dict[str, Any], entries: list[dict[str
         entry = {
             "title": row.get("title", ""),
             "content": row.get("content", ""),
-            "keys": _safe_lore_keys(row.get("keys_json")),
-            "secondary_keys": _safe_lore_keys(row.get("secondary_keys_json")),
+            "keys": _safe_lore_keys(row.get("keys_json"), allow_legacy_literal=True),
+            "secondary_keys": _safe_lore_keys(
+                row.get("secondary_keys_json"), allow_legacy_literal=True,
+            ),
             "enabled": _as_bool(row.get("enabled")),
             "constant": _as_bool(row.get("constant")),
             "regex": _as_bool(row.get("regex")),

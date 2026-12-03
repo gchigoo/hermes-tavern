@@ -541,6 +541,58 @@ async def test_lore_runtime_export_fallback_payload_last_and_no_mutation(tmp_pat
 
 
 @pytest.mark.asyncio
+async def test_lore_runtime_fallback_round_trips_legacy_literal_keys(tmp_path, monkeypatch):
+    monkeypatch.setenv("HERMES_HOME", str(tmp_path / "hermes_home"))
+    store = TavernStore(tmp_path / "tavern.sqlite3")
+    runtime = TavernRuntime(store)
+    event = Event()
+    lorebook_id = store.save_lorebook(ImportedLorebook(
+        name="Legacy Keys",
+        source="legacy",
+        raw=["legacy"],
+        entries=(ImportedLorebookEntry(
+            id="entry-1",
+            title="Moon Atlas",
+            content="Moon lore.",
+        ),),
+    ))
+    primary = " moon "
+    secondary = "night, sky"
+    with store.connect() as conn:
+        conn.execute(
+            "UPDATE lorebook_entries SET keys_json = ?, secondary_keys_json = ? WHERE lorebook_id = ?",
+            (primary, secondary, lorebook_id),
+        )
+
+    stored_entries = store.list_lorebook_entries(lorebook_id)
+    assert [m.title for m in match_lorebook_entries(stored_entries, "the moon over the night, sky").matches] == [
+        "Moon Atlas",
+    ]
+    assert not match_lorebook_entries(stored_entries, "the moon over the night").matches
+
+    response = await runtime.handle_command(
+        RPCommand("lore", ["export", lorebook_id], f"/rp lore export {lorebook_id}"), event,
+    )
+    path = _extract_export_path(response)
+    entry = json.loads(path.read_text(encoding="utf-8"))["entries"][0]
+    assert entry["keys"] == [primary]
+    assert entry["secondary_keys"] == [secondary]
+
+    reread_store = TavernStore(tmp_path / "reread.sqlite3")
+    imported = await TavernRuntime(reread_store).handle_command(
+        RPCommand("lore", ["import", str(path)], "/rp lore import"), event,
+    )
+    assert "Imported ST lorebook: Legacy Keys" in imported
+    reread_book = reread_store.get_lorebook("last")
+    assert reread_book is not None
+    reread_entries = reread_store.list_lorebook_entries(reread_book["id"])
+    assert [m.title for m in match_lorebook_entries(reread_entries, "the moon over the night, sky").matches] == [
+        "Moon Atlas",
+    ]
+    assert not match_lorebook_entries(reread_entries, "the moon over the night").matches
+
+
+@pytest.mark.asyncio
 async def test_lore_runtime_fallback_round_trips_source_entry_ids(tmp_path, monkeypatch):
     monkeypatch.setenv("HERMES_HOME", str(tmp_path / "hermes_home"))
     store = TavernStore(tmp_path / "original.sqlite3")
