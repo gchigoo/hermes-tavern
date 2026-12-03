@@ -121,6 +121,7 @@ def _coerce_lorebook_raw_payload(lorebook: dict[str, Any]) -> dict[str, Any] | N
 
 def _normalize_lorebook_payload(lorebook: dict[str, Any], entries: list[dict[str, Any]]) -> dict[str, Any]:
     normalized_entries = []
+    entry_id_prefix = f"{lorebook['id']}:"
     for row in entries:
         entry = {
             "title": row.get("title", ""),
@@ -135,6 +136,11 @@ def _normalize_lorebook_payload(lorebook: dict[str, Any], entries: list[dict[str
             "priority": _as_number(row.get("priority"), 0),
             "probability": _as_number(row.get("probability"), 1.0),
         }
+        stored_id = row.get("id")
+        if isinstance(stored_id, str) and stored_id.startswith(entry_id_prefix):
+            source_id = stored_id.removeprefix(entry_id_prefix)
+            if source_id:
+                entry["id"] = source_id
         if stored_flag_is_false(row.get("raw_json"), "selective"):
             entry["selective"] = False
         if stored_flag_is_false(row.get("raw_json"), "useProbability"):

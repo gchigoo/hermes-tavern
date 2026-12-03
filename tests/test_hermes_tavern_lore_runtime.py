@@ -442,6 +442,45 @@ async def test_lore_runtime_export_fallback_payload_last_and_no_mutation(tmp_pat
 
 
 @pytest.mark.asyncio
+async def test_lore_runtime_fallback_round_trips_source_entry_ids(tmp_path, monkeypatch):
+    monkeypatch.setenv("HERMES_HOME", str(tmp_path / "hermes_home"))
+    store = TavernStore(tmp_path / "original.sqlite3")
+    lorebook = import_st_lorebook_json({
+        "name": "Gate Atlas",
+        "entries": [
+            {"id": 0, "content": "Start here.", "insertion_order": 1, "priority": 1},
+            {
+                "id": "arc:gate",
+                "content": "The gate opens at dawn.",
+                "insertion_order": 4,
+                "priority": 7,
+            },
+        ],
+    })
+    lorebook_id = store.save_lorebook(lorebook)
+    with store.connect() as conn:
+        conn.execute("UPDATE lorebooks SET raw_json = ? WHERE id = ?", ("null", lorebook_id))
+
+    exported = await TavernRuntime(store).handle_command(
+        RPCommand("lore", ["export", lorebook_id], f"/rp lore export {lorebook_id}"), Event(),
+    )
+    export_path = _extract_export_path(exported)
+    entries = json.loads(export_path.read_text(encoding="utf-8"))["entries"]
+    expected = [("arc:gate", "The gate opens at dawn."), ("0", "Start here.")]
+    assert [(entry.get("id"), entry["content"]) for entry in entries] == expected
+
+    reread_store = TavernStore(tmp_path / "reread.sqlite3")
+    imported = await TavernRuntime(reread_store).handle_command(
+        RPCommand("lore", ["import", str(export_path)], "/rp lore import"), Event(),
+    )
+    assert "Imported ST lorebook: Gate Atlas" in imported
+    reread_id = reread_store.get_lorebook("last")["id"]
+    assert [(row["id"], row["content"]) for row in reread_store.list_lorebook_entries(reread_id)] == [
+        (f"{reread_id}:{entry_id}", content) for entry_id, content in expected
+    ]
+
+
+@pytest.mark.asyncio
 async def test_lore_runtime_export_fallback_defaults_nonfinite_and_overflow_numbers(tmp_path, monkeypatch):
     monkeypatch.setenv("HERMES_HOME", str(tmp_path / "hermes_home"))
     store = TavernStore(tmp_path / "tavern.sqlite3")
