@@ -69,21 +69,24 @@ def lore_command(runtime: Any, command: RPCommand, event: Any) -> str:
     )
 
 
-def _safe_lore_keys(value: Any, *, allow_legacy_literal: bool = False) -> list[str]:
+def _safe_lore_keys(value: Any, *, for_export: bool = False) -> list[str]:
     while isinstance(value, str):
         try:
             value = json.loads(value)
         except json.JSONDecodeError:
-            if allow_legacy_literal and value.strip():
+            if for_export and value.strip():
                 return [value]
             return []
         except (TypeError, ValueError, RecursionError):
             return []
-        if not allow_legacy_literal:
+        if not for_export:
             break
     if not isinstance(value, list):
         return []
-    return [str(item) for item in value]
+    keys = [str(item) for item in value]
+    if for_export:
+        return keys
+    return [key for key in keys if key.strip()]
 
 
 def _as_bool(value: Any) -> bool:
@@ -141,10 +144,8 @@ def _normalize_lorebook_payload(lorebook: dict[str, Any], entries: list[dict[str
         entry = {
             "title": row.get("title", ""),
             "content": row.get("content", ""),
-            "keys": _safe_lore_keys(row.get("keys_json"), allow_legacy_literal=True),
-            "secondary_keys": _safe_lore_keys(
-                row.get("secondary_keys_json"), allow_legacy_literal=True,
-            ),
+            "keys": _safe_lore_keys(row.get("keys_json"), for_export=True),
+            "secondary_keys": _safe_lore_keys(row.get("secondary_keys_json"), for_export=True),
             "enabled": _as_bool(row.get("enabled")),
             "constant": _as_bool(row.get("constant")),
             "regex": _as_bool(row.get("regex")),

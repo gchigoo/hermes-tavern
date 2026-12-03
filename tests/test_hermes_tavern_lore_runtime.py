@@ -1088,6 +1088,16 @@ async def test_lore_runtime_inspect_and_debug_tolerate_bad_key_json(tmp_path):
     depth = sys.getrecursionlimit() + 100
     deep_keys = "[" * depth + '"deep-key"' + "]" * depth
     with store.connect() as conn:
+        healthy = conn.execute(
+            "UPDATE lorebook_entries SET keys_json = ?, secondary_keys_json = ? WHERE lorebook_id = ? AND title = ?",
+            (
+                json.dumps(["", "  ", "\t", "HealthyMoon"]),
+                json.dumps([" ", "tide", "\t"]),
+                lorebook_id,
+                "HealthyMoon",
+            ),
+        )
+        assert healthy.rowcount == 1
         malformed = conn.execute(
             "UPDATE lorebook_entries SET keys_json = ?, secondary_keys_json = ? WHERE lorebook_id = ? AND keys_json LIKE ?",
             ("{malformed", "[malformed-secondary", lorebook_id, "%malformed-key%"),
@@ -1116,11 +1126,14 @@ async def test_lore_runtime_inspect_and_debug_tolerate_bad_key_json(tmp_path):
     )
     debug = await runtime.handle_command(RPCommand("lore", ["debug"], "/rp lore debug"), Event())
 
-    assert "HealthyMoon [enabled]: keys=[HealthyMoon]" in inspected
+    assert "HealthyMoon [enabled, secondary=1]: keys=[HealthyMoon]" in inspected
     assert "HealthyMoon: enabled, keys=['HealthyMoon']" in debug
     assert "Traceback" not in inspected
     assert "Traceback" not in debug
-    assert "secondary=" not in inspected
+    assert inspected.count("secondary=") == 1
+    entries = store.list_lorebook_entries(lorebook_id)
+    assert not match_lorebook_entries(entries, "HealthyMoon").matches
+    assert [entry.title for entry in match_lorebook_entries(entries, "HealthyMoon tide").matches] == ["HealthyMoon"]
     for title in ("MalformedKeys", "NonArrayKeys", "DeepPrimaryKeys"):
         assert f"{title} [enabled]: keys=[none]" in inspected
         assert f"{title}: enabled, keys=[]" in debug
