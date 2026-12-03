@@ -409,6 +409,7 @@ def lore_debug(runtime: Any, event: Any) -> str:
     lines = [f"Lorebook: {(lorebook or {}).get('name', lorebook_id)} ({lorebook_id})", f"entries: {len(entries)}"]
     for entry in entries:
         keys = _safe_lore_keys(entry.get("keys_json"))
+        secondary = _safe_lore_keys(entry.get("secondary_keys_json"))
         state = "enabled" if _as_status_bool(entry.get("enabled")) else "disabled"
         flags = []
         if _as_status_bool(entry.get("constant")):
@@ -416,5 +417,8 @@ def lore_debug(runtime: Any, event: Any) -> str:
         if _as_status_bool(entry.get("regex")):
             flags.append("regex")
         flag_text = f" [{', '.join(flags)}]" if flags else ""
-        lines.append(f"  - {entry['title']}: {state}{flag_text}, keys={keys}")
+        line = f"  - {entry['title']}: {state}{flag_text}, keys={keys}"
+        if secondary:
+            line += f", secondary={len(secondary)}"
+        lines.append(line)
     return "\n".join(lines)

@@ -1127,7 +1127,8 @@ async def test_lore_runtime_inspect_and_debug_tolerate_bad_key_json(tmp_path):
     debug = await runtime.handle_command(RPCommand("lore", ["debug"], "/rp lore debug"), Event())
 
     assert "HealthyMoon [enabled, secondary=1]: keys=[HealthyMoon]" in inspected
-    assert "HealthyMoon: enabled, keys=['HealthyMoon']" in debug
+    assert "  - HealthyMoon: enabled, keys=['HealthyMoon'], secondary=1" in debug.splitlines()
+    assert debug.count("secondary=") == 1
     assert "Traceback" not in inspected
     assert "Traceback" not in debug
     assert inspected.count("secondary=") == 1
@@ -1170,7 +1171,7 @@ async def test_lore_runtime_displays_legacy_encoded_key_arrays(tmp_path):
     debugged = await runtime.handle_command(RPCommand("lore", ["debug"], "/rp lore debug"), Event())
 
     assert "Moon [enabled, secondary=1]: keys=[moon]" in inspected
-    assert "Moon: enabled, keys=['moon']" in debugged
+    assert "  - Moon: enabled, keys=['moon'], secondary=1" in debugged.splitlines()
     entries = store.list_lorebook_entries(lorebook_id)
     assert not match_lorebook_entries(entries, "moon").matches
     assert [entry.title for entry in match_lorebook_entries(entries, "moon tide").matches] == ["Moon"]
