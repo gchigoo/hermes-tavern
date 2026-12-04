@@ -307,6 +307,8 @@ def lore_inspect(runtime: Any, command: RPCommand) -> str:
         keys = _safe_lore_keys(entry.get("keys_json"))
         secondary = _safe_lore_keys(entry.get("secondary_keys_json"))
         key_text = ", ".join(str(k) for k in keys[:3]) or "none"
+        if len(keys) > 3:
+            key_text += f", ... (+{len(keys) - 3})"
         flags = []
         if _as_status_bool(entry.get("enabled")):
             flags.append("enabled")

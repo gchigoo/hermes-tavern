@@ -71,6 +71,33 @@ async def test_lore_runtime_test_reports_truncated_matches(tmp_path, matched_cou
 
 
 @pytest.mark.asyncio
+async def test_lore_runtime_inspect_reports_omitted_primary_keys(tmp_path):
+    store = TavernStore(tmp_path / "tavern.sqlite3")
+    entries = (
+        ImportedLorebookEntry(
+            id="long", title="Long", content="Content",
+            keys=("moon", " ", "tide", "star", "sky", "orbit"),
+            secondary_keys=("night",),
+        ),
+        ImportedLorebookEntry(
+            id="boundary", title="Boundary", content="Content", keys=("one", "two", "three"),
+        ),
+        ImportedLorebookEntry(id="empty", title="Empty", content="Content", keys=(" ",)),
+    )
+    lorebook_id = store.save_lorebook(
+        ImportedLorebook(name="Atlas", source="test", raw={"name": "Atlas"}, entries=entries, id="atlas")
+    )
+    response = await TavernRuntime(store).handle_command(
+        RPCommand("lore", ["inspect", lorebook_id], f"/rp lore inspect {lorebook_id}"), Event()
+    )
+
+    assert "Long [enabled, secondary=1]: keys=[moon, tide, star, ... (+2)]" in response
+    assert "Boundary [enabled]: keys=[one, two, three] —" in response
+    assert "Empty [enabled]: keys=[none] —" in response
+    assert "sky" not in response and "orbit" not in response
+
+
+@pytest.mark.asyncio
 async def test_lore_runtime_import_list_use_test_debug(tmp_path):
     path = tmp_path / "atlas.json"
     path.write_text(json.dumps({
