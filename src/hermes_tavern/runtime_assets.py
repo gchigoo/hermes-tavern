@@ -313,6 +313,11 @@ def card_inspect(runtime: Any, command: RPCommand) -> str:
         if value:
             lines.append(f"{key}: {value}")
     lines.append(f"first message: {'yes' if data.get('first_mes') else 'none'}")
+    example = data.get("mes_example")
+    lines.append(
+        "example dialogue: "
+        + ("yes" if isinstance(example, str) and example.strip() else "none")
+    )
     lines.append(f"alternate greetings: {len(data.get('alternate_greetings') or [])}")
     lines.append(f"system prompt override: {'yes' if data.get('system_prompt_override') else 'none'}")
     lines.append(f"post-history instructions: {'yes' if data.get('post_history_instructions') else 'none'}")

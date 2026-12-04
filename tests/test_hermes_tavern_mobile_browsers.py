@@ -157,6 +157,37 @@ def test_card_inspect_reports_no_embedded_lorebook_for_plain_card(tmp_path):
     assert "embedded lorebook: none" in response
 
 
+@pytest.mark.parametrize(
+    ("mes_example", "expected"),
+    [
+        ("<START>\n{{user}}: Hello", "example dialogue: yes"),
+        ("  \n\t", "example dialogue: none"),
+        (None, "example dialogue: none"),
+    ],
+)
+def test_card_inspect_reports_nonblank_example_dialogue(tmp_path, mes_example, expected):
+    store = TavernStore(tmp_path / "tavern.sqlite3")
+    store.save_card(
+        parse_character_card(
+            {
+                "name": "Alice",
+                "description": "A scholar.",
+                "mes_example": mes_example,
+            }
+        )
+    )
+    runtime = TavernRuntime(store)
+
+    response = runtime.handle_command_sync(
+        RPCommand("card", ["inspect", "Alice"], "/rp card inspect Alice"),
+        Event(),
+    )
+
+    assert expected in response
+    assert "<START>" not in response
+    assert "{{user}}" not in response
+
+
 def test_card_use_rebinds_active_session_without_losing_messages(tmp_path):
     store = TavernStore(tmp_path / "tavern.sqlite3")
     store.save_card(parse_character_card({"name": "Alice", "first_mes": "Hello."}))
