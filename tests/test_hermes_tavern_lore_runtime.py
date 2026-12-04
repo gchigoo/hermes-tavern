@@ -98,6 +98,36 @@ async def test_lore_runtime_inspect_reports_omitted_primary_keys(tmp_path):
 
 
 @pytest.mark.asyncio
+async def test_lore_runtime_inspect_distinguishes_inactive_secondary_filters(tmp_path):
+    store = TavernStore(tmp_path / "tavern.sqlite3")
+    entries = (
+        ImportedLorebookEntry(
+            id="off", title="Filter Off", content="Content", keys=("moon",),
+            secondary_keys=("night", " ", "sky"), raw={"selective": False},
+        ),
+        ImportedLorebookEntry(
+            id="default", title="Default Filter", content="Content", keys=("moon",),
+            secondary_keys=("night",),
+        ),
+        ImportedLorebookEntry(
+            id="blank", title="Blank Filter", content="Content", keys=("moon",),
+            secondary_keys=(" ",), raw={"selective": False},
+        ),
+    )
+    lorebook_id = store.save_lorebook(
+        ImportedLorebook(name="Atlas", source="test", raw={}, entries=entries, id="atlas")
+    )
+
+    response = await TavernRuntime(store).handle_command(
+        RPCommand("lore", ["inspect", lorebook_id], f"/rp lore inspect {lorebook_id}"), Event(),
+    )
+
+    assert "Filter Off [enabled, secondary=2, secondary-filter=off]" in response
+    assert "Default Filter [enabled, secondary=1]" in response
+    assert "Blank Filter [enabled]" in response
+
+
+@pytest.mark.asyncio
 async def test_lore_runtime_import_list_use_test_debug(tmp_path):
     path = tmp_path / "atlas.json"
     path.write_text(json.dumps({

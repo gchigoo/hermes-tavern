@@ -320,6 +320,8 @@ def lore_inspect(runtime: Any, command: RPCommand) -> str:
             flags.append("regex")
         if secondary:
             flags.append(f"secondary={len(secondary)}")
+            if stored_flag_is_false(entry.get("raw_json"), "selective"):
+                flags.append("secondary-filter=off")
         content = entry.get("content")
         preview = mobile_preview(content if isinstance(content, str) else "", 72)
         lines.append(f"  - {entry['title']} [{', '.join(flags)}]: keys=[{key_text}] — {preview}")
