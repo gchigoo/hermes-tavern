@@ -426,5 +426,7 @@ def lore_debug(runtime: Any, event: Any) -> str:
         line = f"  - {entry['title']}: {state}{flag_text}, keys={keys}"
         if secondary:
             line += f", secondary={len(secondary)}"
+            if stored_flag_is_false(entry.get("raw_json"), "selective"):
+                line += ", secondary-filter=off"
         lines.append(line)
     return "\n".join(lines)

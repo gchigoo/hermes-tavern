@@ -98,8 +98,10 @@ async def test_lore_runtime_inspect_reports_omitted_primary_keys(tmp_path):
 
 
 @pytest.mark.asyncio
-async def test_lore_runtime_inspect_distinguishes_inactive_secondary_filters(tmp_path):
+async def test_lore_runtime_inspect_and_debug_distinguish_inactive_secondary_filters(tmp_path):
     store = TavernStore(tmp_path / "tavern.sqlite3")
+    session_key = "telegram:chat:chat-1:thread:main:user:user-1"
+    store.start_session(session_key)
     entries = (
         ImportedLorebookEntry(
             id="off", title="Filter Off", content="Content", keys=("moon",),
@@ -117,14 +119,21 @@ async def test_lore_runtime_inspect_distinguishes_inactive_secondary_filters(tmp
     lorebook_id = store.save_lorebook(
         ImportedLorebook(name="Atlas", source="test", raw={}, entries=entries, id="atlas")
     )
+    store.set_session_lorebook(session_key, lorebook_id)
+    runtime = TavernRuntime(store)
+    event = Event()
 
-    response = await TavernRuntime(store).handle_command(
-        RPCommand("lore", ["inspect", lorebook_id], f"/rp lore inspect {lorebook_id}"), Event(),
+    response = await runtime.handle_command(
+        RPCommand("lore", ["inspect", lorebook_id], f"/rp lore inspect {lorebook_id}"), event,
     )
 
     assert "Filter Off [enabled, secondary=2, secondary-filter=off]" in response
     assert "Default Filter [enabled, secondary=1]" in response
     assert "Blank Filter [enabled]" in response
+    debug = await runtime.handle_command(RPCommand("lore", ["debug"], "/rp lore debug"), event)
+    assert "  - Filter Off: enabled, keys=['moon'], secondary=2, secondary-filter=off" in debug.splitlines()
+    assert "  - Default Filter: enabled, keys=['moon'], secondary=1" in debug.splitlines()
+    assert "  - Blank Filter: enabled, keys=['moon']" in debug.splitlines()
 
 
 @pytest.mark.asyncio
