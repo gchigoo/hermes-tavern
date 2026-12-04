@@ -430,5 +430,8 @@ def lore_debug(runtime: Any, event: Any) -> str:
             line += f", secondary={len(secondary)}"
             if stored_flag_is_false(entry.get("raw_json"), "selective"):
                 line += ", secondary-filter=off"
+            line += f", secondary-keys={secondary[:3]}"
+            if len(secondary) > 3:
+                line += f", ... (+{len(secondary) - 3} secondary keys)"
         lines.append(line)
     return "\n".join(lines)

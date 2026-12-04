@@ -103,7 +103,9 @@ async def test_lore_runtime_inspect_and_debug_report_omitted_primary_keys(tmp_pa
 
     debug = await runtime.handle_command(RPCommand("lore", ["debug"], "/rp lore debug"), event)
     debug_lines = debug.splitlines()
-    assert "  - Long: enabled, keys=['moon', 'tide', 'star'], ... (+2 keys), secondary=1" in debug_lines
+    assert (
+        "  - Long: enabled, keys=['moon', 'tide', 'star'], ... (+2 keys), secondary=1, secondary-keys=['night']"
+    ) in debug_lines
     assert "  - Boundary: enabled, keys=['one', 'two', 'three']" in debug_lines
     assert "  - Empty: enabled, keys=[]" in debug_lines
 
@@ -116,11 +118,11 @@ async def test_lore_runtime_inspect_and_debug_distinguish_inactive_secondary_fil
     entries = (
         ImportedLorebookEntry(
             id="off", title="Filter Off", content="Content", keys=("moon",),
-            secondary_keys=("night", " ", "sky"), raw={"selective": False},
+            secondary_keys=("night", " ", "sky", "cloud", "dawn"), raw={"selective": False},
         ),
         ImportedLorebookEntry(
             id="default", title="Default Filter", content="Content", keys=("moon",),
-            secondary_keys=("night",),
+            secondary_keys=("night", "sky", "cloud"),
         ),
         ImportedLorebookEntry(
             id="blank", title="Blank Filter", content="Content", keys=("moon",),
@@ -138,12 +140,17 @@ async def test_lore_runtime_inspect_and_debug_distinguish_inactive_secondary_fil
         RPCommand("lore", ["inspect", lorebook_id], f"/rp lore inspect {lorebook_id}"), event,
     )
 
-    assert "Filter Off [enabled, secondary=2, secondary-filter=off]" in response
-    assert "Default Filter [enabled, secondary=1]" in response
+    assert "Filter Off [enabled, secondary=4, secondary-filter=off]" in response
+    assert "Default Filter [enabled, secondary=3]" in response
     assert "Blank Filter [enabled]" in response
     debug = await runtime.handle_command(RPCommand("lore", ["debug"], "/rp lore debug"), event)
-    assert "  - Filter Off: enabled, keys=['moon'], secondary=2, secondary-filter=off" in debug.splitlines()
-    assert "  - Default Filter: enabled, keys=['moon'], secondary=1" in debug.splitlines()
+    assert (
+        "  - Filter Off: enabled, keys=['moon'], secondary=4, secondary-filter=off, "
+        "secondary-keys=['night', 'sky', 'cloud'], ... (+1 secondary keys)"
+    ) in debug.splitlines()
+    assert (
+        "  - Default Filter: enabled, keys=['moon'], secondary=3, secondary-keys=['night', 'sky', 'cloud']"
+    ) in debug.splitlines()
     assert "  - Blank Filter: enabled, keys=['moon']" in debug.splitlines()
 
 
@@ -1232,7 +1239,7 @@ async def test_lore_runtime_inspect_and_debug_tolerate_bad_key_json(tmp_path):
     debug = await runtime.handle_command(RPCommand("lore", ["debug"], "/rp lore debug"), Event())
 
     assert "HealthyMoon [enabled, secondary=1]: keys=[HealthyMoon]" in inspected
-    assert "  - HealthyMoon: enabled, keys=['HealthyMoon'], secondary=1" in debug.splitlines()
+    assert "  - HealthyMoon: enabled, keys=['HealthyMoon'], secondary=1, secondary-keys=['tide']" in debug.splitlines()
     assert debug.count("secondary=") == 1
     assert "Traceback" not in inspected
     assert "Traceback" not in debug
@@ -1276,7 +1283,7 @@ async def test_lore_runtime_displays_legacy_encoded_key_arrays(tmp_path):
     debugged = await runtime.handle_command(RPCommand("lore", ["debug"], "/rp lore debug"), Event())
 
     assert "Moon [enabled, secondary=1]: keys=[moon]" in inspected
-    assert "  - Moon: enabled, keys=['moon'], secondary=1" in debugged.splitlines()
+    assert "  - Moon: enabled, keys=['moon'], secondary=1, secondary-keys=['tide']" in debugged.splitlines()
     entries = store.list_lorebook_entries(lorebook_id)
     assert not match_lorebook_entries(entries, "moon").matches
     assert [entry.title for entry in match_lorebook_entries(entries, "moon tide").matches] == ["Moon"]
