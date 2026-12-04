@@ -423,7 +423,9 @@ def lore_debug(runtime: Any, event: Any) -> str:
         if _as_status_bool(entry.get("regex")):
             flags.append("regex")
         flag_text = f" [{', '.join(flags)}]" if flags else ""
-        line = f"  - {entry['title']}: {state}{flag_text}, keys={keys}"
+        line = f"  - {entry['title']}: {state}{flag_text}, keys={keys[:3]}"
+        if len(keys) > 3:
+            line += f", ... (+{len(keys) - 3} keys)"
         if secondary:
             line += f", secondary={len(secondary)}"
             if stored_flag_is_false(entry.get("raw_json"), "selective"):

@@ -71,8 +71,10 @@ async def test_lore_runtime_test_reports_truncated_matches(tmp_path, matched_cou
 
 
 @pytest.mark.asyncio
-async def test_lore_runtime_inspect_reports_omitted_primary_keys(tmp_path):
+async def test_lore_runtime_inspect_and_debug_report_omitted_primary_keys(tmp_path):
     store = TavernStore(tmp_path / "tavern.sqlite3")
+    session_key = "telegram:chat:chat-1:thread:main:user:user-1"
+    store.start_session(session_key)
     entries = (
         ImportedLorebookEntry(
             id="long", title="Long", content="Content",
@@ -87,14 +89,23 @@ async def test_lore_runtime_inspect_reports_omitted_primary_keys(tmp_path):
     lorebook_id = store.save_lorebook(
         ImportedLorebook(name="Atlas", source="test", raw={"name": "Atlas"}, entries=entries, id="atlas")
     )
-    response = await TavernRuntime(store).handle_command(
-        RPCommand("lore", ["inspect", lorebook_id], f"/rp lore inspect {lorebook_id}"), Event()
+    store.set_session_lorebook(session_key, lorebook_id)
+    runtime = TavernRuntime(store)
+    event = Event()
+    response = await runtime.handle_command(
+        RPCommand("lore", ["inspect", lorebook_id], f"/rp lore inspect {lorebook_id}"), event
     )
 
     assert "Long [enabled, secondary=1]: keys=[moon, tide, star, ... (+2)]" in response
     assert "Boundary [enabled]: keys=[one, two, three] —" in response
     assert "Empty [enabled]: keys=[none] —" in response
     assert "sky" not in response and "orbit" not in response
+
+    debug = await runtime.handle_command(RPCommand("lore", ["debug"], "/rp lore debug"), event)
+    debug_lines = debug.splitlines()
+    assert "  - Long: enabled, keys=['moon', 'tide', 'star'], ... (+2 keys), secondary=1" in debug_lines
+    assert "  - Boundary: enabled, keys=['one', 'two', 'three']" in debug_lines
+    assert "  - Empty: enabled, keys=[]" in debug_lines
 
 
 @pytest.mark.asyncio
