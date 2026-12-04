@@ -96,7 +96,10 @@ async def test_lore_runtime_inspect_and_debug_report_omitted_primary_keys(tmp_pa
         RPCommand("lore", ["inspect", lorebook_id], f"/rp lore inspect {lorebook_id}"), event
     )
 
-    assert "Long [enabled, secondary=1]: keys=[moon, tide, star, ... (+2)]" in response
+    assert (
+        "Long [enabled, secondary=1]: keys=[moon, tide, star, ... (+2)] "
+        "secondary-keys=[night] — Content"
+    ) in response
     assert "Boundary [enabled]: keys=[one, two, three] —" in response
     assert "Empty [enabled]: keys=[none] —" in response
     assert "sky" not in response and "orbit" not in response
@@ -140,9 +143,13 @@ async def test_lore_runtime_inspect_and_debug_distinguish_inactive_secondary_fil
         RPCommand("lore", ["inspect", lorebook_id], f"/rp lore inspect {lorebook_id}"), event,
     )
 
-    assert "Filter Off [enabled, secondary=4, secondary-filter=off]" in response
-    assert "Default Filter [enabled, secondary=3]" in response
-    assert "Blank Filter [enabled]" in response
+    assert (
+        "Filter Off [enabled, secondary=4, secondary-filter=off]: "
+        "keys=[moon] secondary-keys=[night, sky, cloud, ... (+1)] — Content"
+    ) in response
+    assert "Default Filter [enabled, secondary=3]: keys=[moon] secondary-keys=[night, sky, cloud] — Content" in response
+    assert "Blank Filter [enabled]: keys=[moon] — Content" in response
+    assert "dawn" not in response
     debug = await runtime.handle_command(RPCommand("lore", ["debug"], "/rp lore debug"), event)
     assert (
         "  - Filter Off: enabled, keys=['moon'], secondary=4, secondary-filter=off, "

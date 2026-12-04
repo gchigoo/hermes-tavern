@@ -318,13 +318,20 @@ def lore_inspect(runtime: Any, command: RPCommand) -> str:
             flags.append("constant")
         if _as_status_bool(entry.get("regex")):
             flags.append("regex")
+        secondary_preview_suffix = ""
         if secondary:
             flags.append(f"secondary={len(secondary)}")
             if stored_flag_is_false(entry.get("raw_json"), "selective"):
                 flags.append("secondary-filter=off")
+            secondary_text = ", ".join(str(key) for key in secondary[:3])
+            if len(secondary) > 3:
+                secondary_text += f", ... (+{len(secondary) - 3})"
+            secondary_preview_suffix = f" secondary-keys=[{secondary_text}]"
         content = entry.get("content")
         preview = mobile_preview(content if isinstance(content, str) else "", 72)
-        lines.append(f"  - {entry['title']} [{', '.join(flags)}]: keys=[{key_text}] — {preview}")
+        lines.append(
+            f"  - {entry['title']} [{', '.join(flags)}]: keys=[{key_text}]{secondary_preview_suffix} — {preview}"
+        )
     if page > 1:
         lines.append(f"prev: /rp lore inspect {lorebook['id'][:8]} {limit} {page - 1}")
     if page < total_pages:
