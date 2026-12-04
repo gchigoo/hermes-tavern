@@ -385,6 +385,8 @@ def lore_test(runtime: Any, command: RPCommand, event: Any) -> str:
         lines.append("matched:")
         for match in result.matches[:8]:
             lines.append(f"  + {match.title}: {match.reason}")
+        if len(result.matches) > 8:
+            lines.append(f"  ... {len(result.matches) - 8} more matched")
     else:
         lines.append("matched: none")
     if result.excluded:

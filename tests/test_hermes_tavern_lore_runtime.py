@@ -43,6 +43,34 @@ def _parse_session_from_runtime(runtime: TavernRuntime, session_key: str) -> dic
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("matched_count", [8, 10])
+async def test_lore_runtime_test_reports_truncated_matches(tmp_path, matched_count):
+    store = TavernStore(tmp_path / "tavern.sqlite3")
+    session_key = "telegram:chat:chat-1:thread:main:user:user-1"
+    store.start_session(session_key)
+    entries = tuple(
+        ImportedLorebookEntry(
+            id=f"moon-{index}", title=f"Moon {index}", content="Content", keys=("moon",),
+        )
+        for index in range(matched_count)
+    )
+    lorebook_id = store.save_lorebook(
+        ImportedLorebook(name="Atlas", source="test", raw={"name": "Atlas"}, entries=entries, id="atlas")
+    )
+    store.set_session_lorebook(session_key, lorebook_id)
+
+    response = await TavernRuntime(store).handle_command(RPCommand("lore", ["test", "moon"], "/rp lore test moon"), Event())
+
+    lines = response.splitlines()
+    assert lines[0].startswith(f"Lorebook test: {matched_count} matched, 0 excluded,")
+    assert sum(line.startswith("  + Moon ") for line in lines) == 8
+    if matched_count == 8:
+        assert not any("more matched" in line for line in lines)
+    else:
+        assert lines[-2] == "  ... 2 more matched"
+
+
+@pytest.mark.asyncio
 async def test_lore_runtime_import_list_use_test_debug(tmp_path):
     path = tmp_path / "atlas.json"
     path.write_text(json.dumps({
