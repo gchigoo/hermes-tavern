@@ -116,6 +116,14 @@ def _as_number(value: Any, default: int | float) -> int | float:
     return number
 
 
+def _display_position(value: Any) -> str:
+    if isinstance(value, str):
+        text = value.strip()
+        if text:
+            return text
+    return "before_char"
+
+
 def _display_insertion_order(value: Any) -> int:
     order = _as_number(value, 0)
     return order if isinstance(order, int) else 0
@@ -335,8 +343,9 @@ def lore_inspect(runtime: Any, command: RPCommand) -> str:
         content = entry.get("content")
         preview = mobile_preview(content if isinstance(content, str) else "", 72)
         order = _display_insertion_order(entry.get("insertion_order"))
+        position = _display_position(entry.get("position"))
         lines.append(
-            f"  - {entry['title']} [{', '.join(flags)}]: keys=[{key_text}]{secondary_preview_suffix} — {preview} | order={order}"
+            f"  - {entry['title']} [{', '.join(flags)}]: keys=[{key_text}]{secondary_preview_suffix} — {preview} | position={position} | order={order}"
         )
     if page > 1:
         lines.append(f"prev: /rp lore inspect {lorebook['id'][:8]} {limit} {page - 1}")

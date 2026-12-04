@@ -203,9 +203,50 @@ async def test_lore_runtime_reports_entry_insertion_order(tmp_path, stored_order
     )
     debug = await runtime.handle_command(RPCommand("lore", ["debug"], "/rp lore debug"), event)
 
-    assert f"Moon [enabled]: keys=[moon] — Content | {expected}" in response
+    assert f"Moon [enabled]: keys=[moon] — Content | position=before_char | {expected}" in response
     assert f"  - Moon: enabled, keys=['moon'], {expected}" in debug.splitlines()
     assert "Content" not in debug
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("stored_position", "expected"),
+    [
+        ("after_char", "position=after_char"),
+        ("  before_char  ", "position=before_char"),
+        ("", "position=before_char"),
+        ("   ", "position=before_char"),
+        ("7", "position=7"),
+    ],
+)
+async def test_lore_runtime_inspect_reports_entry_position(tmp_path, stored_position, expected):
+    store = TavernStore(tmp_path / "tavern.sqlite3")
+    session_key = "telegram:chat:chat-1:thread:main:user:user-1"
+    store.start_session(session_key)
+    lorebook_id = store.save_lorebook(
+        ImportedLorebook(
+            name="Atlas",
+            source="test",
+            raw={"name": "Atlas"},
+            entries=(
+                ImportedLorebookEntry(
+                    id="moon",
+                    title="Moon",
+                    content="Content",
+                    keys=("moon",),
+                    position=stored_position,
+                ),
+            ),
+            id="atlas",
+        )
+    )
+    runtime = TavernRuntime(store)
+    response = await runtime.handle_command(
+        RPCommand("lore", ["inspect", lorebook_id], f"/rp lore inspect {lorebook_id}"),
+        Event(),
+    )
+
+    assert f"Moon [enabled]: keys=[moon] — Content | {expected} | order=0" in response
 
 
 @pytest.mark.asyncio
