@@ -116,6 +116,11 @@ def _as_number(value: Any, default: int | float) -> int | float:
     return number
 
 
+def _display_insertion_order(value: Any) -> int:
+    order = _as_number(value, 0)
+    return order if isinstance(order, int) else 0
+
+
 def _lorebook_export_filename(lorebook_id: Any) -> str:
     safe = "".join(
         char if char.isalnum() or char in {"-", "_", "."} else "_"
@@ -329,8 +334,9 @@ def lore_inspect(runtime: Any, command: RPCommand) -> str:
             secondary_preview_suffix = f" secondary-keys=[{secondary_text}]"
         content = entry.get("content")
         preview = mobile_preview(content if isinstance(content, str) else "", 72)
+        order = _display_insertion_order(entry.get("insertion_order"))
         lines.append(
-            f"  - {entry['title']} [{', '.join(flags)}]: keys=[{key_text}]{secondary_preview_suffix} — {preview}"
+            f"  - {entry['title']} [{', '.join(flags)}]: keys=[{key_text}]{secondary_preview_suffix} — {preview} | order={order}"
         )
     if page > 1:
         lines.append(f"prev: /rp lore inspect {lorebook['id'][:8]} {limit} {page - 1}")
@@ -424,6 +430,7 @@ def lore_debug(runtime: Any, event: Any) -> str:
         keys = _safe_lore_keys(entry.get("keys_json"))
         secondary = _safe_lore_keys(entry.get("secondary_keys_json"))
         state = "enabled" if _as_status_bool(entry.get("enabled")) else "disabled"
+        order = _display_insertion_order(entry.get("insertion_order"))
         flags = []
         if _as_status_bool(entry.get("constant")):
             flags.append("constant")
@@ -440,5 +447,5 @@ def lore_debug(runtime: Any, event: Any) -> str:
             line += f", secondary-keys={secondary[:3]}"
             if len(secondary) > 3:
                 line += f", ... (+{len(secondary) - 3} secondary keys)"
-        lines.append(line)
+        lines.append(f"{line}, order={order}")
     return "\n".join(lines)

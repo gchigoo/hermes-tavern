@@ -107,10 +107,10 @@ async def test_lore_runtime_inspect_and_debug_report_omitted_primary_keys(tmp_pa
     debug = await runtime.handle_command(RPCommand("lore", ["debug"], "/rp lore debug"), event)
     debug_lines = debug.splitlines()
     assert (
-        "  - Long: enabled, keys=['moon', 'tide', 'star'], ... (+2 keys), secondary=1, secondary-keys=['night']"
+        "  - Long: enabled, keys=['moon', 'tide', 'star'], ... (+2 keys), secondary=1, secondary-keys=['night'], order=0"
     ) in debug_lines
-    assert "  - Boundary: enabled, keys=['one', 'two', 'three']" in debug_lines
-    assert "  - Empty: enabled, keys=[]" in debug_lines
+    assert "  - Boundary: enabled, keys=['one', 'two', 'three'], order=0" in debug_lines
+    assert "  - Empty: enabled, keys=[], order=0" in debug_lines
 
 
 @pytest.mark.asyncio
@@ -153,12 +153,59 @@ async def test_lore_runtime_inspect_and_debug_distinguish_inactive_secondary_fil
     debug = await runtime.handle_command(RPCommand("lore", ["debug"], "/rp lore debug"), event)
     assert (
         "  - Filter Off: enabled, keys=['moon'], secondary=4, secondary-filter=off, "
-        "secondary-keys=['night', 'sky', 'cloud'], ... (+1 secondary keys)"
+        "secondary-keys=['night', 'sky', 'cloud'], ... (+1 secondary keys), order=0"
     ) in debug.splitlines()
     assert (
-        "  - Default Filter: enabled, keys=['moon'], secondary=3, secondary-keys=['night', 'sky', 'cloud']"
+        "  - Default Filter: enabled, keys=['moon'], secondary=3, secondary-keys=['night', 'sky', 'cloud'], order=0"
     ) in debug.splitlines()
-    assert "  - Blank Filter: enabled, keys=['moon']" in debug.splitlines()
+    assert "  - Blank Filter: enabled, keys=['moon'], order=0" in debug.splitlines()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("stored_order", "expected"),
+    [(7, "order=7"), (-3, "order=-3"), ("bad", "order=0")],
+)
+async def test_lore_runtime_reports_entry_insertion_order(tmp_path, stored_order, expected):
+    store = TavernStore(tmp_path / "tavern.sqlite3")
+    session_key = "telegram:chat:chat-1:thread:main:user:user-1"
+    store.start_session(session_key)
+    lorebook_id = store.save_lorebook(
+        ImportedLorebook(
+            name="Atlas",
+            source="test",
+            raw={"name": "Atlas"},
+            entries=(
+                ImportedLorebookEntry(
+                    id="moon",
+                    title="Moon",
+                    content="Content",
+                    keys=("moon",),
+                    insertion_order=0 if not isinstance(stored_order, int) else stored_order,
+                ),
+            ),
+            id="atlas",
+        )
+    )
+    if not isinstance(stored_order, int):
+        with store.connect() as conn:
+            conn.execute(
+                "UPDATE lorebook_entries SET insertion_order = ? WHERE lorebook_id = ?",
+                (stored_order, lorebook_id),
+            )
+    store.set_session_lorebook(session_key, lorebook_id)
+    runtime = TavernRuntime(store)
+    event = Event()
+
+    response = await runtime.handle_command(
+        RPCommand("lore", ["inspect", lorebook_id], f"/rp lore inspect {lorebook_id}"),
+        event,
+    )
+    debug = await runtime.handle_command(RPCommand("lore", ["debug"], "/rp lore debug"), event)
+
+    assert f"Moon [enabled]: keys=[moon] — Content | {expected}" in response
+    assert f"  - Moon: enabled, keys=['moon'], {expected}" in debug.splitlines()
+    assert "Content" not in debug
 
 
 @pytest.mark.asyncio
@@ -1246,7 +1293,7 @@ async def test_lore_runtime_inspect_and_debug_tolerate_bad_key_json(tmp_path):
     debug = await runtime.handle_command(RPCommand("lore", ["debug"], "/rp lore debug"), Event())
 
     assert "HealthyMoon [enabled, secondary=1]: keys=[HealthyMoon]" in inspected
-    assert "  - HealthyMoon: enabled, keys=['HealthyMoon'], secondary=1, secondary-keys=['tide']" in debug.splitlines()
+    assert "  - HealthyMoon: enabled, keys=['HealthyMoon'], secondary=1, secondary-keys=['tide'], order=0" in debug.splitlines()
     assert debug.count("secondary=") == 1
     assert "Traceback" not in inspected
     assert "Traceback" not in debug
@@ -1290,7 +1337,7 @@ async def test_lore_runtime_displays_legacy_encoded_key_arrays(tmp_path):
     debugged = await runtime.handle_command(RPCommand("lore", ["debug"], "/rp lore debug"), Event())
 
     assert "Moon [enabled, secondary=1]: keys=[moon]" in inspected
-    assert "  - Moon: enabled, keys=['moon'], secondary=1, secondary-keys=['tide']" in debugged.splitlines()
+    assert "  - Moon: enabled, keys=['moon'], secondary=1, secondary-keys=['tide'], order=0" in debugged.splitlines()
     entries = store.list_lorebook_entries(lorebook_id)
     assert not match_lorebook_entries(entries, "moon").matches
     assert [entry.title for entry in match_lorebook_entries(entries, "moon tide").matches] == ["Moon"]
