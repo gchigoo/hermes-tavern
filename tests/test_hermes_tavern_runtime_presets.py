@@ -57,6 +57,29 @@ def test_runtime_preset_import_list_inspect(tmp_path):
     assert "raw_text: jailbreak (disabled)" in inspected
 
 
+def test_runtime_preset_list_shows_stored_source(tmp_path):
+    store = TavernStore(tmp_path / "tavern.sqlite3")
+    runtime = TavernRuntime(store)
+    list_command = RPCommand("preset", ["list"], "/rp preset list")
+    assert runtime.handle_command_sync(list_command, Event()) == "No Hermes Tavern presets imported."
+
+    preset_file = tmp_path / "plain.txt"
+    preset_file.write_text("Write plainly.", encoding="utf-8")
+    imported = runtime.handle_command_sync(
+        RPCommand("preset", ["import", str(preset_file)], f"/rp preset import {preset_file}"),
+        Event(),
+    )
+    assert "Imported ST preset" in imported
+    source = store.list_presets()[0]["source"]
+    assert source
+
+    listed = runtime.handle_command_sync(list_command, Event())
+    row = listed.splitlines()[1]
+    assert f"source: {source}:" in row
+    assert "modules" in row
+    assert "enabled" in row
+
+
 @pytest.mark.parametrize(
     ("relative_path", "message"),
     [

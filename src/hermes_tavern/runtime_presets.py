@@ -149,9 +149,10 @@ def preset_list(runtime: Any) -> str:
     lines = ["Hermes Tavern presets:"]
     for preset in presets:
         lines.append(
-            "  {name} ({id}): {module_count} modules, {enabled_count} enabled".format(
+            "  {name} ({id}) source: {source}: {module_count} modules, {enabled_count} enabled".format(
                 name=preset["name"],
                 id=preset["id"],
+                source=preset.get("source") or "",
                 module_count=preset.get("module_count") or 0,
                 enabled_count=preset.get("enabled_count") or 0,
             )
