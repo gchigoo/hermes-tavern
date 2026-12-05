@@ -184,6 +184,9 @@ def preset_inspect(runtime: Any, command: RPCommand) -> str:
         status = "enabled" if module["enabled"] else "disabled"
         preview = mobile_preview(module["content"], 60)
         lines.append(f"  - {module['name']}: {risk} ({status}) — {preview}")
+    hidden_modules = len(modules) - 5
+    if hidden_modules > 0:
+        lines.append(f"more modules: +{hidden_modules}")
     lines.append(f"use: /rp preset use {preset['name']}")
     return "\n".join(lines)
 

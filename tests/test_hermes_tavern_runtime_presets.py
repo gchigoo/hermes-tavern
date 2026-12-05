@@ -397,3 +397,39 @@ def test_runtime_preset_export_does_not_mutate_sessions_messages_presets_or_modu
     assert presets_before == presets_after
     assert modules_before == modules_after
     assert preset_before == preset_after
+
+
+def _inspect_imported_preset(tmp_path, module_count):
+    prompts = [
+        {"name": f"module-{index}", "content": f"Write plainly {index}."}
+        for index in range(module_count)
+    ]
+    tmp_path.mkdir(parents=True, exist_ok=True)
+    preset_file = tmp_path / "counted.json"
+    preset_file.write_text(
+        json.dumps({"name": "Counted", "prompts": prompts}),
+        encoding="utf-8",
+    )
+    store = TavernStore(tmp_path / "tavern.sqlite3")
+    runtime = TavernRuntime(store)
+    imported = runtime.handle_command_sync(
+        RPCommand("preset", ["import", str(preset_file)], f"/rp preset import {preset_file}"),
+        Event(),
+    )
+    assert "Imported ST preset" in imported
+    return runtime.handle_command_sync(
+        RPCommand("preset", ["inspect", "Counted"], "/rp preset inspect Counted"),
+        Event(),
+    )
+
+
+def test_runtime_preset_inspect_omits_modules_beyond_preview(tmp_path):
+    five = _inspect_imported_preset(tmp_path / "five", 5)
+    assert "more modules:" not in five
+    assert "module-4:" in five
+
+    six = _inspect_imported_preset(tmp_path / "six", 6)
+    assert "more modules: +1" in six
+    assert "module-4:" in six
+    assert "module-5:" not in six
+    assert six.index("more modules: +1") < six.index("use: /rp preset use Counted")
