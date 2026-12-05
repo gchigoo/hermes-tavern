@@ -258,15 +258,19 @@ def lore_import(runtime: Any, command: RPCommand, event: Any) -> str:
 
 
 def lore_list(runtime: Any) -> str:
+    """List imported lorebooks with a single-line source preview."""
     lorebooks = runtime.store.list_lorebooks()
     if not lorebooks:
         return "No Hermes Tavern lorebooks imported."
     lines = ["Hermes Tavern lorebooks:"]
     for lorebook in lorebooks:
+        # 换行和连续空白压成单行，超过 48 个字符截断；空白来源显示为空。
+        source = mobile_preview(lorebook.get("source") or "", 48)
         lines.append(
-            "  {name} ({id}): {entry_count} entries, {enabled_count} enabled".format(
+            "  {name} ({id}) source: {source}: {entry_count} entries, {enabled_count} enabled".format(
                 name=lorebook["name"],
                 id=lorebook["id"],
+                source=source,
                 entry_count=lorebook.get("entry_count") or 0,
                 enabled_count=lorebook.get("enabled_count") or 0,
             )

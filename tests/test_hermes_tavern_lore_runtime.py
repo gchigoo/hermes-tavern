@@ -16,6 +16,7 @@ from plugins.hermes_tavern.importers.lorebooks import (
 )
 from plugins.hermes_tavern.lorebook import match_lorebook_entries
 from plugins.hermes_tavern.runtime import TavernRuntime
+from plugins.hermes_tavern.runtime_utils import mobile_preview
 from plugins.hermes_tavern.hermes_home import get_hermes_home
 
 
@@ -322,6 +323,10 @@ async def test_lore_runtime_import_list_use_test_debug(tmp_path):
 
     assert "Imported ST lorebook" in imported
     assert "Atlas" in listed
+    stored = store.list_lorebooks()
+    assert stored[0]["source"] == str(path)
+    list_row = next(line for line in listed.splitlines() if f"({stored[0]['id']})" in line)
+    assert f"source: {mobile_preview(str(path), 48)}:" in list_row
     assert "lorebook bound" in bound
     assert "Moon" in tested and "matched:" in tested
     assert "+ Moon: key match: moon" in tested
@@ -329,6 +334,49 @@ async def test_lore_runtime_import_list_use_test_debug(tmp_path):
     assert "keys=['moon']" in debug
     assert "lorebook cleared" in cleared
     assert store.get_active_session("telegram:chat:chat-1:thread:main:user:user-1")["lorebook_id"] is None
+
+
+@pytest.mark.asyncio
+async def test_lore_list_previews_newline_and_blank_sources(tmp_path):
+    """换行超长来源与纯空白来源在列表中各占一行，存储中的完整 ID 不变。"""
+    store = TavernStore(tmp_path / "tavern.sqlite3")
+    long_source = "lorebooks/river\n" + ("pilot " * 12) + "atlas.json"
+    blank_source = " \n\t "
+    visible = " ".join(long_source.split())
+    assert "\n" in long_source
+    assert len(visible) > 48
+    assert not blank_source.strip()
+    long_id = "lb-long-source-0123456789abcdef"
+    blank_id = "lb-blank-source-0123456789abcdef"
+    store.save_lorebook(
+        ImportedLorebook(name="River Atlas", source=long_source, raw={}, entries=(), id=long_id)
+    )
+    store.save_lorebook(
+        ImportedLorebook(name="Blank Source", source=blank_source, raw={}, entries=(), id=blank_id)
+    )
+    runtime = TavernRuntime(store)
+
+    listed = await runtime.handle_command(RPCommand("lore", ["list"], "/rp lore list"), Event())
+
+    lines = listed.splitlines()
+    assert lines[0] == "Hermes Tavern lorebooks:"
+    rows = lines[1:]
+    assert len(rows) == 2
+    by_name = {line.split(" (", 1)[0].removeprefix("  "): line for line in rows}
+    preview = mobile_preview(long_source, 48)
+    long_line = by_name["River Atlas"]
+    blank_line = by_name["Blank Source"]
+    assert long_line.split("source: ", 1)[1].split(":", 1)[0] == preview
+    assert f"source: {preview}:" in long_line
+    assert long_source not in long_line
+    assert "\n" not in long_line and "\n" not in blank_line
+    assert "source: :" in blank_line
+    assert f"({long_id})" in long_line
+    assert f"({blank_id})" in blank_line
+    assert store.get_lorebook(long_id)["id"] == long_id
+    assert store.get_lorebook(blank_id)["id"] == blank_id
+    assert store.get_lorebook(long_id)["source"] == long_source
+    assert store.get_lorebook(blank_id)["source"] == blank_source
 
 
 @pytest.mark.asyncio
