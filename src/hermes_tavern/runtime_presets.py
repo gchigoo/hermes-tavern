@@ -148,11 +148,13 @@ def preset_list(runtime: Any) -> str:
         return "No Hermes Tavern presets imported."
     lines = ["Hermes Tavern presets:"]
     for preset in presets:
+        # 插值前压缩来源：换行/回车/连续空白变成单行，超长截断；空来源保持为空。
+        source = mobile_preview(preset.get("source") or "", 48)
         lines.append(
             "  {name} ({id}) source: {source}: {module_count} modules, {enabled_count} enabled".format(
                 name=preset["name"],
                 id=preset["id"],
-                source=preset.get("source") or "",
+                source=source,
                 module_count=preset.get("module_count") or 0,
                 enabled_count=preset.get("enabled_count") or 0,
             )

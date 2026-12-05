@@ -12,6 +12,8 @@ from plugins.hermes_tavern.commands import RPCommand
 from plugins.hermes_tavern.db import TavernStore
 from plugins.hermes_tavern.runtime import TavernRuntime
 from plugins.hermes_tavern.hermes_home import get_hermes_home
+from plugins.hermes_tavern.importers.presets import ImportedPreset
+from plugins.hermes_tavern.runtime_utils import mobile_preview
 
 
 class Source:
@@ -75,9 +77,54 @@ def test_runtime_preset_list_shows_stored_source(tmp_path):
 
     listed = runtime.handle_command_sync(list_command, Event())
     row = listed.splitlines()[1]
-    assert f"source: {source}:" in row
+    assert f"({store.list_presets()[0]['id']})" in row
+    assert f"source: {mobile_preview(source, 48)}:" in row
     assert "modules" in row
     assert "enabled" in row
+
+
+def test_runtime_preset_list_keeps_each_preset_on_one_line(tmp_path):
+    """含换行与超长来源的 preset 在列表中各占一行，长来源被截断。"""
+    store = TavernStore(tmp_path / "tavern.sqlite3")
+    runtime = TavernRuntime(store)
+    newline_source = "presets/river\n pilot.txt"
+    long_source = "p" * 60
+    assert len(long_source) > 48
+    store.save_preset(
+        ImportedPreset(name="newline-source", source=newline_source, raw={}, modules=())
+    )
+    store.save_preset(
+        ImportedPreset(name="long-source", source=long_source, raw={}, modules=())
+    )
+    stored_before = store.list_presets()
+
+    listed = runtime.handle_command_sync(
+        RPCommand("preset", ["list"], "/rp preset list"),
+        Event(),
+    )
+
+    lines = listed.splitlines()
+    assert lines[0] == "Hermes Tavern presets:"
+    preset_lines = lines[1:]
+    assert len(preset_lines) == 2
+    by_name = {
+        line.split(" (", 1)[0].removeprefix("  "): line
+        for line in preset_lines
+    }
+    collapsed = mobile_preview(newline_source, 48)
+    truncated = mobile_preview(long_source, 48)
+    newline_line = by_name["newline-source"]
+    long_line = by_name["long-source"]
+    assert collapsed == "presets/river pilot.txt"
+    assert f"source: {collapsed}:" in newline_line
+    assert newline_source not in listed
+    assert truncated.endswith("…")
+    assert len(truncated) == 48
+    assert f"source: {truncated}:" in long_line
+    assert long_source not in long_line
+    assert "modules" in newline_line and "enabled" in newline_line
+    assert "modules" in long_line and "enabled" in long_line
+    assert store.list_presets() == stored_before
 
 
 @pytest.mark.parametrize(
