@@ -14,7 +14,7 @@ from hermes_tavern.identity import session_key_from_event
 from hermes_tavern.import_policy import resolve_import_path
 from hermes_tavern.importers.lorebooks import import_lorebook_file
 from hermes_tavern.importers.presets import coerce_legacy_enabled
-from hermes_tavern.lorebook import match_lorebook_entries, stored_flag_is_false
+from hermes_tavern.lorebook import display_lore_position, match_lorebook_entries, stored_flag_is_false
 from hermes_tavern.runtime_utils import mobile_preview
 
 
@@ -114,14 +114,6 @@ def _as_number(value: Any, default: int | float) -> int | float:
     if isinstance(number, float) and not math.isfinite(number):
         return default
     return number
-
-
-def _display_position(value: Any) -> str:
-    if isinstance(value, str):
-        text = value.strip()
-        if text:
-            return text
-    return "before_char"
 
 
 def _display_insertion_order(value: Any) -> int:
@@ -343,7 +335,7 @@ def lore_inspect(runtime: Any, command: RPCommand) -> str:
         content = entry.get("content")
         preview = mobile_preview(content if isinstance(content, str) else "", 72)
         order = _display_insertion_order(entry.get("insertion_order"))
-        position = _display_position(entry.get("position"))
+        position = display_lore_position(entry.get("position"))
         lines.append(
             f"  - {entry['title']} [{', '.join(flags)}]: keys=[{key_text}]{secondary_preview_suffix} — {preview} | position={position} | order={order}"
         )
@@ -410,7 +402,7 @@ def lore_test(runtime: Any, command: RPCommand, event: Any) -> str:
     if result.matches:
         lines.append("matched:")
         for match in result.matches[:8]:
-            lines.append(f"  + {match.title}: {match.reason}")
+            lines.append(f"  + {match.title}: {match.reason} | position={match.position}")
         if len(result.matches) > 8:
             lines.append(f"  ... {len(result.matches) - 8} more matched")
     else:
@@ -418,7 +410,7 @@ def lore_test(runtime: Any, command: RPCommand, event: Any) -> str:
     if result.excluded:
         lines.append("excluded sample:")
         for match in result.excluded[:8]:
-            lines.append(f"  - {match.title}: {match.reason}")
+            lines.append(f"  - {match.title}: {match.reason} | position={match.position}")
         if len(result.excluded) > 8:
             lines.append(f"  ... {len(result.excluded) - 8} more excluded")
     lines.append("debug: /rp lore debug")
@@ -440,7 +432,7 @@ def lore_debug(runtime: Any, event: Any) -> str:
         secondary = _safe_lore_keys(entry.get("secondary_keys_json"))
         state = "enabled" if _as_status_bool(entry.get("enabled")) else "disabled"
         order = _display_insertion_order(entry.get("insertion_order"))
-        display = _display_position(entry.get("position"))
+        display = display_lore_position(entry.get("position"))
         flags = []
         if _as_status_bool(entry.get("constant")):
             flags.append("constant")

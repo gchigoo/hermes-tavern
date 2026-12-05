@@ -27,6 +27,7 @@ class LoreMatch:
     matched: bool
     reason: str
     module: PromptModule | None = None
+    position: str = "before_char"
 
 
 @dataclass(frozen=True)
@@ -35,6 +36,14 @@ class LoreMatchResult:
     excluded: tuple[LoreMatch, ...]
     token_budget: int = 0
     debug: tuple[str, ...] = field(default_factory=tuple)
+
+
+def display_lore_position(value: object) -> str:
+    if isinstance(value, str):
+        text = value.strip()
+        if text:
+            return text
+    return "before_char"
 
 
 def match_lorebook_entries(
@@ -64,25 +73,26 @@ def match_lorebook_entries(
         enabled = coerce_legacy_enabled(row.get("enabled"))
         if enabled is None:
             enabled = bool(row.get("enabled", True))
+        position = display_lore_position(row.get("position"))
         if not enabled:
-            excluded.append(LoreMatch(entry_id, title, False, "disabled"))
+            excluded.append(LoreMatch(entry_id, title, False, "disabled", position=position))
             continue
         if not content.strip():
-            excluded.append(LoreMatch(entry_id, title, False, "empty content"))
+            excluded.append(LoreMatch(entry_id, title, False, "empty content", position=position))
             continue
         probability = _float(row.get("probability"), 1.0)
         # Earlier imports stored the chance even when the world-info roll was off.
         if probability < 1 and stored_flag_is_false(row.get("raw_json"), "useProbability"):
             probability = 1.0
         if probability <= 0:
-            excluded.append(LoreMatch(entry_id, title, False, "probability=0"))
+            excluded.append(LoreMatch(entry_id, title, False, "probability=0", position=position))
             continue
         matched, reason = _entry_matches(row, haystack, haystack_lower)
         if not matched:
-            excluded.append(LoreMatch(entry_id, title, False, reason))
+            excluded.append(LoreMatch(entry_id, title, False, reason, position=position))
             continue
         if probability < 1 and rng.random() > probability:
-            excluded.append(LoreMatch(entry_id, title, False, f"probability miss ({probability:g})"))
+            excluded.append(LoreMatch(entry_id, title, False, f"probability miss ({probability:g})", position=position))
             continue
         candidates.append((row, reason))
 
@@ -101,8 +111,9 @@ def match_lorebook_entries(
         title = str(row.get("title") or entry_id or "untitled")
         content = str(row.get("content") or "")
         cost = estimate_tokens(content)
+        position = display_lore_position(row.get("position"))
         if used_tokens + cost > token_budget:
-            excluded.append(LoreMatch(entry_id, title, False, "token budget exceeded"))
+            excluded.append(LoreMatch(entry_id, title, False, "token budget exceeded", position=position))
             continue
         used_tokens += cost
         matches.append(
@@ -111,7 +122,8 @@ def match_lorebook_entries(
                 title,
                 True,
                 reason,
-                PromptModule(
+                position=position,
+                module=PromptModule(
                     name=f"lore:{title}",
                     role="system",
                     content=content,

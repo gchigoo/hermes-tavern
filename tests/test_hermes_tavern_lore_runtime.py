@@ -64,6 +64,7 @@ async def test_lore_runtime_test_reports_truncated_matches(tmp_path, matched_cou
     lines = response.splitlines()
     assert lines[0].startswith(f"Lorebook test: {matched_count} matched, 0 excluded,")
     assert sum(line.startswith("  + Moon ") for line in lines) == 8
+    assert all(" | position=before_char" in line for line in lines if line.startswith("  + "))
     if matched_count == 8:
         assert not any("more matched" in line for line in lines)
     else:
@@ -256,6 +257,49 @@ async def test_lore_runtime_inspect_and_debug_report_entry_position(tmp_path, st
     assert f"Moon [enabled]: keys=[moon] — Content | {expected} | order=0" in response
     assert f"  - Moon: enabled, keys=['moon'], order=0, {expected}" in debug.splitlines()
     assert store.list_lorebook_entries(lorebook_id) == stored_before
+
+
+@pytest.mark.asyncio
+async def test_lore_runtime_test_reports_match_and_excluded_positions(tmp_path):
+    store = TavernStore(tmp_path / "tavern.sqlite3")
+    session_key = "telegram:chat:chat-1:thread:main:user:user-1"
+    store.start_session(session_key)
+    lorebook_id = store.save_lorebook(
+        ImportedLorebook(
+            name="Atlas",
+            source="test",
+            raw={"name": "Atlas"},
+            entries=(
+                ImportedLorebookEntry(
+                    id="after", title="After", content="After content", keys=("moon",), position="after_char",
+                ),
+                ImportedLorebookEntry(
+                    id="chat", title="Chat", content="Chat content", keys=("moon",), position="  in_chat  ",
+                ),
+                ImportedLorebookEntry(
+                    id="blank", title="Blank", content="Blank content", keys=("moon",), position="",
+                ),
+                ImportedLorebookEntry(
+                    id="spaces", title="Spaces", content="Spaces content", keys=("tide",), position="   ",
+                ),
+                ImportedLorebookEntry(
+                    id="off", title="Off", content="Off content", keys=("moon",), enabled=False, position="after_history",
+                ),
+            ),
+            id="atlas",
+        )
+    )
+    before = store.list_lorebook_entries(lorebook_id)
+    runtime = TavernRuntime(store)
+    await runtime.handle_command(RPCommand("lore", ["use", lorebook_id], f"/rp lore use {lorebook_id}"), Event())
+    tested = await runtime.handle_command(RPCommand("lore", ["test", "moon"], "/rp lore test moon"), Event())
+    lines = tested.splitlines()
+    assert "  + After: key match: moon | position=after_char" in lines
+    assert "  + Chat: key match: moon | position=in_chat" in lines
+    assert "  + Blank: key match: moon | position=before_char" in lines
+    assert "  - Spaces: no primary key match | position=before_char" in lines
+    assert "  - Off: disabled | position=after_history" in lines
+    assert store.list_lorebook_entries(lorebook_id) == before
 
 
 @pytest.mark.asyncio
@@ -1231,6 +1275,7 @@ async def test_lore_runtime_normalizes_legacy_false_flags_in_status_output(tmp_p
     assert "Legacy entry [disabled]: keys=[moon]" in inspected
     assert "Legacy entry: disabled, keys=['moon']" in debugged
     assert "Lorebook test: 0 matched, 1 excluded, tokens: 0" in tested
+    assert "  - Legacy entry: disabled | position=before_char" in tested.splitlines()
 
 
 @pytest.mark.asyncio
@@ -1249,6 +1294,7 @@ async def test_lore_runtime_rejects_nested_quantifier_without_crash(tmp_path):
     tested = await runtime.handle_command(RPCommand("lore", ["test", "aaa"], "/rp lore test aaa"), Event())
 
     assert "regex rejected: nested quantifier" in tested
+    assert " | position=before_char" in tested
     assert "Nested lore" not in tested
 
 
