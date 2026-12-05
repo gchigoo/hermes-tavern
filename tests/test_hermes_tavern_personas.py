@@ -320,6 +320,33 @@ def test_persona_list_displays_stored_source(tmp_path, source_path):
     ]
 
 
+def test_persona_list_compacts_multiline_and_long_sources(tmp_path):
+    store = TavernStore(tmp_path / "tavern.sqlite3")
+    runtime = TavernRuntime(store)
+    multiline = import_raw_persona_text(
+        "Reads the route.",
+        name="River Pilot",
+        source_path="personas/river\npilot.txt",
+    )
+    long_source = "personas/" + ("north-" * 12) + "atlas.txt"
+    long_persona = import_raw_persona_text(
+        "Keeps the atlas.",
+        name="Atlas Keeper",
+        source_path=long_source,
+    )
+    multiline_id = store.save_persona(multiline)
+    long_id = store.save_persona(long_persona)
+
+    listed = runtime.handle_command_sync(RPCommand("persona", ["list"], "/rp persona list"), Event())
+    rows = listed.splitlines()[1:]
+
+    assert rows == [
+        f"  - Atlas Keeper ({long_id[:8]}) source: {long_source[:47]}…: Keeps the atlas.",
+        f"  - River Pilot ({multiline_id[:8]}) source: personas/river pilot.txt: Reads the route.",
+    ]
+    assert all("\n" not in row and "\r" not in row for row in rows)
+
+
 @pytest.mark.parametrize("suffix", [".txt", ".json"])
 def test_persona_import_reports_invalid_utf8_without_saving(tmp_path, suffix):
     path = tmp_path / f"invalid{suffix}"
