@@ -150,6 +150,55 @@ def test_runtime_preset_inspect_marks_malformed_module_raw_json_invalid(tmp_path
     assert "style: invalid (enabled)" in inspected
 
 
+def test_runtime_preset_inspect_shows_stored_module_positions(tmp_path):
+    preset_file = tmp_path / "positions.json"
+    preset_file.write_text(
+        json.dumps({
+            "name": "Positions",
+            "prompts": [
+                {"name": "default", "content": "Write plainly."},
+                {
+                    "name": "after",
+                    "content": "x" * 70,
+                    "enabled": False,
+                    "position": "\t after_char \n",
+                    "insertion_order": -1,
+                },
+                {"name": "blank", "content": "Keep the tone.", "position": " \t "},
+                {"name": "chat", "content": "Continue the scene.", "position": "in_chat"},
+            ],
+        }),
+        encoding="utf-8",
+    )
+    store = TavernStore(tmp_path / "tavern.sqlite3")
+    runtime = TavernRuntime(store)
+    imported = runtime.handle_command_sync(
+        RPCommand("preset", ["import", str(preset_file)], f"/rp preset import {preset_file}"),
+        Event(),
+    )
+    assert "Imported ST preset" in imported
+    preset = store.get_preset("Positions")
+    assert preset is not None
+    modules_before = store.list_prompt_modules(preset["id"])
+    assert [module["position"] for module in modules_before] == [
+        "\t after_char \n", "before_char", " \t ", "in_chat",
+    ]
+
+    inspected = runtime.handle_command_sync(
+        RPCommand("preset", ["inspect", "Positions"], "/rp preset inspect Positions"),
+        Event(),
+    )
+
+    preview_lines = [line for line in inspected.splitlines() if line.startswith("  - ")]
+    assert preview_lines == [
+        f"  - after: safe (disabled) — {'x' * 59}… | position=after_char",
+        "  - default: safe (enabled) — Write plainly. | position=before_char",
+        "  - blank: safe (enabled) — Keep the tone. | position=before_char",
+        "  - chat: safe (enabled) — Continue the scene. | position=in_chat",
+    ]
+    assert store.list_prompt_modules(preset["id"]) == modules_before
+
+
 def test_runtime_preset_export_uses_stored_raw_json_when_dict(tmp_path, monkeypatch):
     preset_file = tmp_path / "preset.json"
     preset_file.write_text(
