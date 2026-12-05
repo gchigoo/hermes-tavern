@@ -440,6 +440,7 @@ def lore_debug(runtime: Any, event: Any) -> str:
         secondary = _safe_lore_keys(entry.get("secondary_keys_json"))
         state = "enabled" if _as_status_bool(entry.get("enabled")) else "disabled"
         order = _display_insertion_order(entry.get("insertion_order"))
+        display = _display_position(entry.get("position"))
         flags = []
         if _as_status_bool(entry.get("constant")):
             flags.append("constant")
@@ -456,5 +457,5 @@ def lore_debug(runtime: Any, event: Any) -> str:
             line += f", secondary-keys={secondary[:3]}"
             if len(secondary) > 3:
                 line += f", ... (+{len(secondary) - 3} secondary keys)"
-        lines.append(f"{line}, order={order}")
+        lines.append(f"{line}, order={order}, position={display}")
     return "\n".join(lines)
