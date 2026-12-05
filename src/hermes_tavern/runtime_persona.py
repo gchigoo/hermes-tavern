@@ -154,8 +154,9 @@ def persona_list(runtime: Any, command: RPCommand) -> str:
         return "No Hermes Tavern personas imported."
     lines = [f"Hermes Tavern personas (page {page}/{total_pages}, {len(personas)} shown, {total} total):"]
     for persona in personas:
+        source = persona.get("source_path") or ""
         preview = mobile_preview(persona.get("content") or "", 72)
-        lines.append(f"  - {persona['name']} ({persona['id'][:8]}): {preview}")
+        lines.append(f"  - {persona['name']} ({persona['id'][:8]}) source: {source}: {preview}")
     if page > 1:
         lines.append(f"prev: /rp persona list {limit} {page - 1}")
     if page < total_pages:

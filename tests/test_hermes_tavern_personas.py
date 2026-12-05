@@ -8,7 +8,11 @@ import pytest
 from plugins.hermes_tavern.commands import RPCommand
 from plugins.hermes_tavern.db import TavernStore
 from plugins.hermes_tavern.importers.cards import parse_character_card
-from plugins.hermes_tavern.importers.personas import ImportedPersona, import_persona_file
+from plugins.hermes_tavern.importers.personas import (
+    ImportedPersona,
+    import_persona_file,
+    import_raw_persona_text,
+)
 from plugins.hermes_tavern.importers import MAX_LOCAL_IMPORT_BYTES
 from plugins.hermes_tavern.runtime import TavernRuntime
 
@@ -285,6 +289,35 @@ async def test_persona_runtime_commands_import_list_inspect_use_debug_clear(tmp_
     assert "I am {{user}}, a star navigator." in debug
     assert "persona cleared" in cleared
     assert store.get_active_session(SESSION_KEY)["persona_id"] is None
+
+
+def test_persona_list_reports_empty_store(tmp_path):
+    runtime = TavernRuntime(TavernStore(tmp_path / "tavern.sqlite3"))
+
+    listed = runtime.handle_command_sync(RPCommand("persona", ["list"], "/rp persona list"), Event())
+
+    assert listed == "No Hermes Tavern personas imported."
+
+
+@pytest.mark.parametrize(
+    "source_path", ["personas/field navigator.txt", ""], ids=["stored-source", "empty-source"]
+)
+def test_persona_list_displays_stored_source(tmp_path, source_path):
+    store = TavernStore(tmp_path / "tavern.sqlite3")
+    runtime = TavernRuntime(store)
+    persona = import_raw_persona_text(
+        "Charts new routes.", name="Field Navigator", source_path=source_path
+    )
+    persona_id = store.save_persona(persona)
+    stored = store.get_persona(persona_id)
+    assert stored is not None
+    assert stored["source_path"] == source_path
+
+    listed = runtime.handle_command_sync(RPCommand("persona", ["list"], "/rp persona list"), Event())
+
+    assert listed.splitlines()[1:] == [
+        f"  - Field Navigator ({persona_id[:8]}) source: {source_path}: Charts new routes."
+    ]
 
 
 @pytest.mark.parametrize("suffix", [".txt", ".json"])
