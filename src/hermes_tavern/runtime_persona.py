@@ -21,6 +21,12 @@ from hermes_tavern.hermes_home import get_hermes_home
 _IMPORTABLE_PERSONA_SUFFIXES = {".json", ".txt"}
 
 
+def _display_persona_name(name: Any) -> str:
+    """Fold a persona name onto one display line without rewriting storage."""
+    raw = str(name or "")
+    return mobile_preview(raw, max(len(raw), 1)) or "untitled"
+
+
 def _persona_not_found(ref: str) -> str:
     if ref.strip().lower() == "last":
         return "No persona has been imported yet. Import a persona first: /rp persona import <file>"
@@ -156,7 +162,8 @@ def persona_list(runtime: Any, command: RPCommand) -> str:
     for persona in personas:
         source = mobile_preview(persona.get("source_path") or "", 48)
         preview = mobile_preview(persona.get("content") or "", 72)
-        lines.append(f"  - {persona['name']} ({persona['id'][:8]}) source: {source}: {preview}")
+        name = _display_persona_name(persona.get("name"))
+        lines.append(f"  - {name} ({persona['id'][:8]}) source: {source}: {preview}")
     if page > 1:
         lines.append(f"prev: /rp persona list {limit} {page - 1}")
     if page < total_pages:
@@ -173,7 +180,7 @@ def persona_inspect(runtime: Any, command: RPCommand) -> str:
         return _persona_not_found(persona_ref)
     source = persona.get("source_path") or "unknown"
     lines = [
-        f"Persona: {persona['name']} ({persona['id'][:8]})",
+        f"Persona: {_display_persona_name(persona.get('name'))} ({persona['id'][:8]})",
         f"source: {mobile_preview(source, 96)}",
         f"chars: {len(persona.get('content') or '')}",
         "preview:",

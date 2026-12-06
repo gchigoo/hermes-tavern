@@ -10,6 +10,7 @@ from plugins.hermes_tavern.commands import RPCommand
 from plugins.hermes_tavern.db import TavernStore
 from plugins.hermes_tavern.importers.cards import parse_character_card
 from plugins.hermes_tavern.importers.lorebooks import import_st_lorebook_json
+from plugins.hermes_tavern.importers.personas import ImportedPersona
 from plugins.hermes_tavern.importers.presets import import_st_preset_json
 from plugins.hermes_tavern.runtime import TavernRuntime
 
@@ -1099,3 +1100,37 @@ def test_memory_list_in_help(tmp_path):
     response = runtime.handle_command_sync(RPCommand("help", [], "/rp help"), Event())
 
     assert "/rp memory list [limit] [page]" in response
+
+
+def test_persona_commands_fold_multiline_names_without_rewriting_storage(tmp_path):
+    """List and inspect fold a persona name; SQLite keeps the original name."""
+    import sqlite3
+
+    store = TavernStore(tmp_path / "tavern.sqlite3")
+    runtime = TavernRuntime(store)
+    stored_name = "River\nPilot\tOne"
+    persona = ImportedPersona(
+        id="persona-multiline",
+        name=stored_name,
+        content="Charts the river.",
+        source_path="personas/river.txt",
+        raw_json={"format": "raw_text"},
+    )
+    persona_id = store.save_persona(persona)
+
+    listed = runtime.handle_command_sync(
+        RPCommand("persona", ["list"], "/rp persona list"), Event()
+    )
+    inspected = runtime.handle_command_sync(
+        RPCommand("persona", ["inspect", persona_id], f"/rp persona inspect {persona_id}"),
+        Event(),
+    )
+
+    assert f"  - River Pilot One ({persona_id[:8]}) source: personas/river.txt: Charts the river." in listed.splitlines()
+    assert inspected.splitlines()[0] == f"Persona: River Pilot One ({persona_id[:8]})"
+    assert "River\nPilot" not in listed
+    assert "River\nPilot" not in inspected
+    with sqlite3.connect(tmp_path / "tavern.sqlite3") as conn:
+        stored = conn.execute("SELECT name FROM personas WHERE id = ?", (persona_id,)).fetchone()
+    assert stored is not None
+    assert stored[0] == stored_name
