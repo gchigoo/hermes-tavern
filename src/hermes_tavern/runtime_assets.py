@@ -65,7 +65,7 @@ def cards(runtime: Any, command: RPCommand) -> str:
     for row in page_cards:
         data = _decode_card_data(row.get("data_json"))
         tags = data.get("tags") or []
-        tag_text = ", ".join(str(tag) for tag in tags[:4]) or "no tags"
+        tag_text = mobile_preview(", ".join(str(tag) for tag in tags[:4]), 10**6) or "no tags"
         desc = mobile_preview(data.get("description") or data.get("personality") or "", 56)
         lines.append(f"  [{row['id'][:8]}] {row['name']} — {tag_text}")
         if desc:

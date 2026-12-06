@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import json
+
 import pytest
 
 from plugins.hermes_tavern.commands import RPCommand
@@ -47,6 +49,33 @@ def test_cards_command_lists_short_ids_tags_and_next_actions(tmp_path):
     assert "scholar, slow-burn" in response
     assert "start: /rp start Alice" in response
     assert "inspect: /rp card inspect Alice" in response
+
+
+def test_cards_command_folds_multiline_tags_for_display(tmp_path):
+    """`/rp cards` 展示折叠空白后的标签，存储中的原始标签保持不变。"""
+    store = TavernStore(tmp_path / "tavern.sqlite3")
+    card_id = store.save_card(
+        parse_character_card(
+            {
+                "name": "Alice",
+                "tags": ["slow\r\nburn", "quiet\tlibrary"],
+            }
+        )
+    )
+    runtime = TavernRuntime(store)
+
+    response = runtime.handle_command_sync(RPCommand("cards", [], "/rp cards"), Event())
+
+    folded_tag_lines = [
+        line.split(" — ", 1)[1]
+        for line in response.splitlines()
+        if " — " in line and line.split(" — ", 1)[1] == "slow burn, quiet library"
+    ]
+    assert folded_tag_lines == ["slow burn, quiet library"]
+
+    data_json = store.get_card(card_id)["data_json"]
+    assert "slow\r\nburn" in json.loads(data_json)["tags"]
+    assert "quiet\tlibrary" in json.loads(data_json)["tags"]
 
 
 def _cards_response_with_corrupt_metadata(tmp_path, data_json):
