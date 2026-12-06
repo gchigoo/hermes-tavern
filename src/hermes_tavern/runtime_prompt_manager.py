@@ -153,5 +153,6 @@ def prompt_debug(runtime: Any, event: Any) -> str:
     ]
     for module in modules:
         preview = mobile_preview(module.content, 80)
-        lines.append(f"- {module.name}: {module.position}/{module.role} {preview}")
+        # Debug display collapses position whitespace and does not rewrite the stored position.
+        lines.append(f"- {module.name}: {mobile_preview(module.position, 48)}/{module.role} {preview}")
     return "\n".join(lines)
