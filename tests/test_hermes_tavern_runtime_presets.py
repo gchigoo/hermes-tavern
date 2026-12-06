@@ -127,6 +127,66 @@ def test_runtime_preset_list_keeps_each_preset_on_one_line(tmp_path):
     assert store.list_presets() == stored_before
 
 
+def test_runtime_preset_inspect_previews_source_on_one_line(tmp_path):
+    """inspect 的 source 行单行预览换行与超长来源，空来源显示为空，存储保持原值。"""
+    store = TavernStore(tmp_path / "tavern.sqlite3")
+    runtime = TavernRuntime(store)
+    newline_source = "presets/river\n pilot.txt"
+    long_source = "s" * 120
+    blank_source = ""
+    assert len(long_source) > 96
+    store.save_preset(
+        ImportedPreset(name="newline-source", source=newline_source, raw={}, modules=())
+    )
+    store.save_preset(
+        ImportedPreset(name="long-source", source=long_source, raw={}, modules=())
+    )
+    store.save_preset(
+        ImportedPreset(name="blank-source", source=blank_source, raw={}, modules=())
+    )
+    stored_before = store.list_presets()
+
+    def inspected(name: str) -> str:
+        return runtime.handle_command_sync(
+            RPCommand("preset", ["inspect", name], f"/rp preset inspect {name}"),
+            Event(),
+        )
+
+    newline_response = inspected("newline-source")
+    long_response = inspected("long-source")
+    blank_response = inspected("blank-source")
+
+    collapsed = mobile_preview(newline_source, 96)
+    truncated = mobile_preview(long_source, 96)
+    assert collapsed == "presets/river pilot.txt"
+    assert newline_response.splitlines()[1] == f"source: {collapsed}"
+    assert newline_source not in newline_response
+    assert truncated.endswith("…")
+    assert len(truncated) == 96
+    assert long_response.splitlines()[1] == f"source: {truncated}"
+    assert long_source not in long_response
+    assert blank_response.splitlines()[1] == "source: "
+
+    for name, response in (
+        ("newline-source", newline_response),
+        ("long-source", long_response),
+        ("blank-source", blank_response),
+    ):
+        lines = response.splitlines()
+        assert lines[0].startswith(f"Preset: {name} (")
+        assert lines[2] == "modules: 0 total"
+        assert lines[3] == "  safe: 0 enabled, adult_fiction: 0 enabled, risky: 0 disabled"
+        assert lines[4] == "module previews:"
+        assert lines[-1] == f"use: /rp preset use {name}"
+        assert len(lines) == 6
+        assert not any(line.startswith("  - ") for line in lines)
+
+    assert store.list_presets() == stored_before
+    assert store.get_preset("newline-source")["source"] == newline_source
+    assert store.get_preset("long-source")["source"] == long_source
+    assert store.get_preset("blank-source")["source"] == blank_source
+
+
 @pytest.mark.parametrize(
     ("relative_path", "message"),
     [

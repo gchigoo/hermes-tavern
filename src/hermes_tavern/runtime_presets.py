@@ -177,7 +177,8 @@ def preset_inspect(runtime: Any, command: RPCommand) -> str:
     counts = module_risk_counts_db(modules)
     lines = [
         f"Preset: {preset['name']} ({preset['id'][:8]})",
-        f"source: {preset['source']}",
+        # 仅压缩 inspect 输出：换行压成单行，超过 96 截断，空或缺失来源显示为空。
+        f"source: {mobile_preview(preset.get('source') or '', 96)}",
         f"modules: {len(modules)} total",
         f"  safe: {counts['safe']} enabled, adult_fiction: {counts['adult_fiction']} enabled, risky: {counts['risky_disabled']} disabled",
         "module previews:",
