@@ -187,7 +187,8 @@ def preset_inspect(runtime: Any, command: RPCommand) -> str:
         risk, _ = module_risk_details(module)
         status = "enabled" if module["enabled"] else "disabled"
         preview = mobile_preview(module["content"], 60)
-        position = str(module.get("position") or "").strip() or "before_char"
+        # Display folds internal whitespace. The stored position is not rewritten.
+        position = mobile_preview(str(module.get("position") or ""), 10**6) or "before_char"
         lines.append(f"  - {module['name']}: {risk} ({status}) — {preview} | position={position}")
     hidden_modules = len(modules) - 5
     if hidden_modules > 0:

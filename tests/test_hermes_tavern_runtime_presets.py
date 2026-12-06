@@ -306,6 +306,46 @@ def test_runtime_preset_inspect_shows_stored_module_positions(tmp_path):
     assert store.list_prompt_modules(preset["id"]) == modules_before
 
 
+def test_runtime_preset_inspect_folds_internal_position_whitespace(tmp_path):
+    stored_position = "in_chat\r\n\tsecondary"
+    preset_file = tmp_path / "folded-position.json"
+    preset_file.write_text(
+        json.dumps({
+            "name": "Folded Position",
+            "prompts": [
+                {
+                    "name": "scene",
+                    "content": "Continue the scene.",
+                    "position": stored_position,
+                },
+            ],
+        }),
+        encoding="utf-8",
+    )
+    store = TavernStore(tmp_path / "tavern.sqlite3")
+    runtime = TavernRuntime(store)
+    imported = runtime.handle_command_sync(
+        RPCommand("preset", ["import", str(preset_file)], f"/rp preset import {preset_file}"),
+        Event(),
+    )
+    assert "Imported ST preset" in imported
+
+    inspected = runtime.handle_command_sync(
+        RPCommand("preset", ["inspect", "Folded Position"], "/rp preset inspect Folded Position"),
+        Event(),
+    )
+
+    preview_lines = [line for line in inspected.splitlines() if line.startswith("  - ")]
+    assert preview_lines == [
+        "  - scene: safe (enabled) — Continue the scene. | position=in_chat secondary",
+    ]
+    assert "\r" not in preview_lines[0]
+    assert "\n" not in preview_lines[0]
+    preset = store.get_preset("Folded Position")
+    assert preset is not None
+    assert store.list_prompt_modules(preset["id"])[0]["position"] == stored_position
+
+
 def test_runtime_preset_export_uses_stored_raw_json_when_dict(tmp_path, monkeypatch):
     preset_file = tmp_path / "preset.json"
     preset_file.write_text(
