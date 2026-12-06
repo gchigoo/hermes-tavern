@@ -67,11 +67,14 @@ def cards(runtime: Any, command: RPCommand) -> str:
         tags = data.get("tags") or []
         tag_text = mobile_preview(", ".join(str(tag) for tag in tags[:4]), 10**6) or "no tags"
         desc = mobile_preview(data.get("description") or data.get("personality") or "", 56)
-        lines.append(f"  [{row['id'][:8]}] {row['name']} — {tag_text}")
+        stored_name = str(row.get("name") or "")
+        name = mobile_preview(stored_name, max(len(stored_name), 1)) or "untitled"
+        card_ref = stored_name if name == stored_name else row["id"]
+        lines.append(f"  [{row['id'][:8]}] {name} — {tag_text}")
         if desc:
             lines.append(f"    {desc}")
-        lines.append(f"    start: /rp start {row['name']}")
-        lines.append(f"    inspect: /rp card inspect {row['name']}")
+        lines.append(f"    start: /rp start {card_ref}")
+        lines.append(f"    inspect: /rp card inspect {card_ref}")
     if page > 1:
         lines.append(f"prev: /rp cards {limit} {page - 1}")
     if page < total_pages:

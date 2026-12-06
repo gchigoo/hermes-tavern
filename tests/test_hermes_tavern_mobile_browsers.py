@@ -6,7 +6,7 @@ import json
 
 import pytest
 
-from plugins.hermes_tavern.commands import RPCommand
+from plugins.hermes_tavern.commands import RPCommand, parse_rp_command
 from plugins.hermes_tavern.db import TavernStore
 from plugins.hermes_tavern.importers.cards import parse_character_card
 from plugins.hermes_tavern.importers.lorebooks import import_st_lorebook_json
@@ -50,6 +50,34 @@ def test_cards_command_lists_short_ids_tags_and_next_actions(tmp_path):
     assert "scholar, slow-burn" in response
     assert "start: /rp start Alice" in response
     assert "inspect: /rp card inspect Alice" in response
+
+
+def test_cards_command_folds_multiline_names_without_rewriting_storage(tmp_path):
+    """`/rp cards` folds a card name while keeping its command hints usable."""
+    store = TavernStore(tmp_path / "tavern.sqlite3")
+    stored_name = "River\nPilot\tOne"
+    card_id = store.save_card(parse_character_card({"name": stored_name, "tags": ["pilot"]}))
+    store.save_card(parse_character_card({"name": "River Pilot One", "tags": ["other"]}))
+    runtime = TavernRuntime(store)
+
+    response = runtime.handle_command_sync(RPCommand("cards", [], "/rp cards"), Event())
+
+    assert f"  [{card_id[:8]}] River Pilot One — pilot" in response.splitlines()
+    start_hint = f"/rp start {card_id}"
+    inspect_hint = f"/rp card inspect {card_id}"
+    assert f"    start: {start_hint}" in response.splitlines()
+    assert f"    inspect: {inspect_hint}" in response.splitlines()
+    assert "River\nPilot" not in response
+
+    start = parse_rp_command(start_hint)
+    inspect = parse_rp_command(inspect_hint)
+    assert start is not None
+    assert inspect is not None
+    assert runtime.handle_command_sync(start, Event()).startswith(
+        f"Started Hermes Tavern session with {stored_name}."
+    )
+    assert f"Card: {stored_name} ({card_id[:8]})" in runtime.handle_command_sync(inspect, Event())
+    assert store.get_card(card_id)["name"] == stored_name
 
 
 def test_cards_command_folds_multiline_tags_for_display(tmp_path):
