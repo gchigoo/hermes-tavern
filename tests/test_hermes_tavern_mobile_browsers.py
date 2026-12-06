@@ -555,6 +555,33 @@ def test_lore_inspect_shows_summary_and_top_entries(tmp_path):
     assert "/rp lore test" in response
 
 
+def test_lore_inspect_folds_multiline_entry_titles_for_display(tmp_path):
+    """`/rp lore inspect` folds entry-title whitespace for display and keeps the stored title."""
+    store = TavernStore(tmp_path / "tavern.sqlite3")
+    lorebook = import_st_lorebook_json({
+        "name": "WorldLore",
+        "entries": {
+            "0": {
+                "comment": "North\r\nDragon",
+                "key": ["dragon"],
+                "content": "A dragon keeps the northern pass.",
+            },
+        },
+    })
+    lorebook_id = store.save_lorebook(lorebook)
+    runtime = TavernRuntime(store)
+
+    response = runtime.handle_command_sync(
+        RPCommand("lore", ["inspect", lorebook_id], f"/rp lore inspect {lorebook_id}"),
+        Event(),
+    )
+
+    assert "North Dragon" in response
+    assert "North\r\nDragon" not in response
+    stored = store.list_lorebook_entries(lorebook_id)
+    assert stored[0]["title"] == "North\r\nDragon"
+
+
 def test_lore_inspect_paginates_entries_with_next_prev_hints(tmp_path):
     store = TavernStore(tmp_path / "tavern.sqlite3")
     lorebook = import_st_lorebook_json(

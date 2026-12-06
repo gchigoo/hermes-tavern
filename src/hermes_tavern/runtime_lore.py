@@ -340,8 +340,10 @@ def lore_inspect(runtime: Any, command: RPCommand) -> str:
         preview = mobile_preview(content if isinstance(content, str) else "", 72)
         order = _display_insertion_order(entry.get("insertion_order"))
         position = display_lore_position(entry.get("position"))
+        raw_title = str(entry.get("title") or "")
+        title = mobile_preview(raw_title, len(raw_title)) or "untitled"
         lines.append(
-            f"  - {entry['title']} [{', '.join(flags)}]: keys=[{key_text}]{secondary_preview_suffix} — {preview} | position={position} | order={order}"
+            f"  - {title} [{', '.join(flags)}]: keys=[{key_text}]{secondary_preview_suffix} — {preview} | position={position} | order={order}"
         )
     if page > 1:
         lines.append(f"prev: /rp lore inspect {lorebook['id'][:8]} {limit} {page - 1}")
