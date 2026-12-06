@@ -138,6 +138,33 @@ def test_card_inspect_returns_mobile_safe_summary_without_raw_json_dump(tmp_path
     assert '"raw"' not in response
 
 
+def test_card_inspect_folds_multiline_tags_for_display(tmp_path):
+    """`/rp card inspect` 展示折叠空白后的标签，存储中的原始标签保持不变。"""
+    store = TavernStore(tmp_path / "tavern.sqlite3")
+    store.save_card(
+        parse_character_card(
+            {
+                "name": "Alice",
+                "description": "A lighthouse keeper",
+                "tags": ["slow\r\nburn", "quiet\tlibrary"],
+            }
+        )
+    )
+    runtime = TavernRuntime(store)
+
+    response = runtime.handle_command_sync(
+        RPCommand("card", ["inspect", "Alice"], "/rp card inspect Alice"),
+        Event(),
+    )
+
+    assert response.splitlines().count("tags: slow burn, quiet library") == 1
+    assert "slow\r\nburn" not in response
+    assert "quiet\tlibrary" not in response
+    stored_tags = json.loads(store.get_card("Alice")["data_json"])["tags"]
+    assert "slow\r\nburn" in stored_tags
+    assert "quiet\tlibrary" in stored_tags
+
+
 def test_card_inspect_reports_embedded_lorebook_without_raw_dump(tmp_path):
     store = TavernStore(tmp_path / "tavern.sqlite3")
     store.save_card(

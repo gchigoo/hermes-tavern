@@ -307,7 +307,8 @@ def card_inspect(runtime: Any, command: RPCommand) -> str:
     data = json.loads(card.get("data_json") or "{}")
     tags = data.get("tags") or []
     lines = [f"Card: {card['name']} ({card['id'][:8]})"]
-    lines.append(f"tags: {', '.join(str(tag) for tag in tags) if tags else 'none'}")
+    tag_text = mobile_preview(", ".join(str(tag) for tag in tags), 10**6) or "none"
+    lines.append(f"tags: {tag_text}")
     for key in ("description", "personality", "scenario"):
         value = mobile_preview(data.get(key) or "", 220)
         if value:
