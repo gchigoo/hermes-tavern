@@ -284,7 +284,7 @@ def card_search(runtime: Any, command: RPCommand) -> str:
     lines = [f"Hermes Tavern card search: {query} ({len(matches)} matched, {len(shown)} shown)"]
     for _, row, data in shown:
         tags = data.get("tags") or []
-        tag_text = ", ".join(str(tag) for tag in tags[:4]) or "no tags"
+        tag_text = mobile_preview(", ".join(str(tag) for tag in tags[:4]), 10**6) or "no tags"
         desc = mobile_preview(
             data.get("description") or data.get("personality") or data.get("scenario") or "",
             72,

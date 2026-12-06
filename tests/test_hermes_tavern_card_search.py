@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import json
+
 import pytest
 
 from plugins.hermes_tavern.commands import RPCommand
@@ -114,3 +116,31 @@ def test_card_search_treats_non_object_metadata_as_empty(tmp_path, data_json):
 
     assert "Payload Hero — no tags" in response
     assert "should-disappear" not in response
+
+
+def test_card_search_folds_multiline_tags_for_display(tmp_path):
+    store = TavernStore(tmp_path / "tavern.sqlite3")
+    store.save_card(parse_character_card({
+        "name": "Alice",
+        "description": "A lighthouse keeper",
+        "tags": ["slow\r\nburn", "quiet\tlibrary"],
+    }))
+    runtime = TavernRuntime(store)
+
+    response = runtime.handle_command_sync(
+        RPCommand("card", ["search", "lighthouse"], "/rp card search lighthouse"),
+        Event(),
+    )
+
+    folded = [
+        line for line in response.splitlines()
+        if " — slow burn, quiet library" in line
+    ]
+    assert len(folded) == 1
+    assert "slow\r\nburn" not in response
+    assert "quiet\tlibrary" not in response
+
+    data_json = store.get_card("Alice")["data_json"]
+    stored_tags = json.loads(data_json)["tags"]
+    assert "slow\r\nburn" in stored_tags
+    assert "quiet\tlibrary" in stored_tags
