@@ -80,6 +80,33 @@ def test_prompt_list_inspect_and_disable_safe_module(tmp_path):
     assert style["enabled"] == 0
 
 
+def test_prompt_list_folds_imported_module_position_for_display(tmp_path):
+    runtime, store = _runtime_with_mixed_preset(tmp_path)
+    position = "before\r\n\t character"
+    preset_file = tmp_path / "multiline.json"
+    preset_file.write_text(
+        json.dumps(
+            {
+                "name": "multiline",
+                "prompts": [
+                    {"name": "scene", "content": "Set the scene.", "position": position},
+                ],
+            }
+        ),
+        encoding="utf-8",
+    )
+    runtime.handle_command_sync(
+        RPCommand("preset", ["import", str(preset_file)], f"/rp preset import {preset_file}"), Event()
+    )
+    runtime.handle_command_sync(RPCommand("preset", ["use", "multiline"], "/rp preset use multiline"), Event())
+
+    listed = runtime.handle_command_sync(RPCommand("prompt", ["list"], "/rp prompt list"), Event())
+
+    preset_id = store.get_active_session(SESSION_KEY)["preset_id"]
+    assert store.get_prompt_module("scene", preset_id=preset_id)["position"] == position
+    assert "- scene [on, safe, before character, system] Set the scene." in listed.splitlines()
+
+
 def test_prompt_enable_blocked_for_risky_module(tmp_path):
     runtime, store = _runtime_with_mixed_preset(tmp_path)
 
