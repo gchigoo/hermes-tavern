@@ -292,11 +292,14 @@ def card_search(runtime: Any, command: RPCommand) -> str:
             data.get("description") or data.get("personality") or data.get("scenario") or "",
             72,
         )
-        lines.append(f"  [{row['id'][:8]}] {row['name']} — {tag_text}")
+        stored_name = row["name"]
+        name = mobile_preview(stored_name, len(stored_name)) or "untitled"
+        card_ref = row["id"][:8] if name == stored_name else row["id"]
+        lines.append(f"  [{row['id'][:8]}] {name} — {tag_text}")
         if desc:
             lines.append(f"    {desc}")
-        lines.append(f"    start: /rp start {row['id'][:8]}")
-        lines.append(f"    inspect: /rp card inspect {row['id'][:8]}")
+        lines.append(f"    start: /rp start {card_ref}")
+        lines.append(f"    inspect: /rp card inspect {card_ref}")
     return "\n".join(lines)
 
 

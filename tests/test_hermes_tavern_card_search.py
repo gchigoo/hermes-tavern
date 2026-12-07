@@ -6,7 +6,7 @@ import json
 
 import pytest
 
-from plugins.hermes_tavern.commands import RPCommand
+from plugins.hermes_tavern.commands import RPCommand, parse_rp_command
 from plugins.hermes_tavern.db import TavernStore
 from plugins.hermes_tavern.importers.cards import parse_character_card
 from plugins.hermes_tavern.runtime import TavernRuntime
@@ -144,3 +144,48 @@ def test_card_search_folds_multiline_tags_for_display(tmp_path):
     stored_tags = json.loads(data_json)["tags"]
     assert "slow\r\nburn" in stored_tags
     assert "quiet\tlibrary" in stored_tags
+
+
+def test_card_search_folds_multiline_names_without_rewriting_storage(tmp_path):
+    """Search rows fold a card name and keep command hints usable."""
+    store = TavernStore(tmp_path / "tavern.sqlite3")
+    stored_name = "River\nPilot\tOne"
+    card_id = store.save_card(
+        parse_character_card({
+            "name": stored_name,
+            "description": "A river pilot",
+            "tags": ["pilot"],
+        })
+    )
+    plain_id = store.save_card(
+        parse_character_card({
+            "name": "River Pilot One",
+            "description": "A river pilot",
+            "tags": ["other"],
+        })
+    )
+    runtime = TavernRuntime(store)
+
+    response = runtime.handle_command_sync(
+        RPCommand("card", ["search", "river", "pilot"], "/rp card search river pilot"),
+        Event(),
+    )
+
+    assert f"  [{card_id[:8]}] River Pilot One — pilot" in response.splitlines()
+    start_hint = f"/rp start {card_id}"
+    inspect_hint = f"/rp card inspect {card_id}"
+    assert f"    start: {start_hint}" in response.splitlines()
+    assert f"    inspect: {inspect_hint}" in response.splitlines()
+    assert f"    start: /rp start {plain_id[:8]}" in response.splitlines()
+    assert f"    inspect: /rp card inspect {plain_id[:8]}" in response.splitlines()
+    assert "River\nPilot" not in response
+
+    start = parse_rp_command(start_hint)
+    inspect = parse_rp_command(inspect_hint)
+    assert start is not None
+    assert inspect is not None
+    assert runtime.handle_command_sync(start, Event()).startswith(
+        f"Started Hermes Tavern session with {stored_name}."
+    )
+    assert f"Card: {stored_name} ({card_id[:8]})" in runtime.handle_command_sync(inspect, Event())
+    assert store.get_card(card_id)["name"] == stored_name
