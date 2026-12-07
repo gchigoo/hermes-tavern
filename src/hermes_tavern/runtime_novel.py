@@ -603,6 +603,12 @@ def _resolve_project_id(
     return None, usage
 
 
+def _display_project_title(title: object) -> str:
+    """Fold a stored project title onto one command-output line."""
+    raw = str(title or "")
+    return _mobile_preview(raw, max(len(raw), 1)) or "untitled"
+
+
 def project_create(runtime: Any, command: RPCommand, event: Any) -> str:
     if len(command.args) < 2:
         return "Usage: /rp project create <title>"
@@ -611,7 +617,8 @@ def project_create(runtime: Any, command: RPCommand, event: Any) -> str:
         return "Usage: /rp project create <title>"
     project = runtime.store.create_project(title, "")
     _project_set_active(runtime, event, project["id"])
-    return f"Hermes Tavern project created: [{project['id']}] {project['title']}"
+    shown = _display_project_title(project["title"])
+    return f"Hermes Tavern project created: [{project['id']}] {shown}"
 
 
 def project_list(runtime: Any) -> str:
@@ -620,8 +627,9 @@ def project_list(runtime: Any) -> str:
         return "No novel projects yet."
     lines = ["Hermes Tavern novel projects:"]
     for project in projects:
+        shown = _display_project_title(project["title"])
         lines.append(
-            f"  - [{project['id']}] {project['title']} (chapters: {project['chapter_count']}, {project['status']})"
+            f"  - [{project['id']}] {shown} (chapters: {project['chapter_count']}, {project['status']})"
         )
     return "\n".join(lines)
 

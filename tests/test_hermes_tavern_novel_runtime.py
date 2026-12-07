@@ -297,6 +297,35 @@ def test_project_routes_create_list_info_set(tmp_path):
     assert "Hermes Tavern chapter created" in followup_chapter
 
 
+def test_project_create_and_list_fold_multiline_titles(tmp_path):
+    runtime = TavernRuntime(TavernStore(tmp_path / "tavern.sqlite3"))
+    event = Event()
+    raw = "雾港\r\n来信\t上"
+
+    created = runtime.handle_command_sync(
+        RPCommand("project", ["create", raw], f"/rp project create {raw}"),
+        event,
+    )
+    assert "Hermes Tavern project created: [1] 雾港 来信 上" == created
+    assert raw not in created
+    assert runtime.store.get_project(1)["title"] == raw
+
+    listed = runtime.handle_command_sync(
+        RPCommand("project", ["list"], "/rp project list"),
+        event,
+    )
+    assert "[1] 雾港 来信 上 (chapters: 0, draft)" in listed
+    assert raw not in listed
+
+    runtime.store.create_project(" \n\t ")
+    listed_blank = runtime.handle_command_sync(
+        RPCommand("project", ["list"], "/rp project list"),
+        event,
+    )
+    assert "[2] untitled (chapters: 0, draft)" in listed_blank
+    assert runtime.store.get_project(2)["title"] == " \n\t "
+
+
 def test_project_list_includes_chapter_count_for_created_project(tmp_path):
     runtime = TavernRuntime(TavernStore(tmp_path / "tavern.sqlite3"))
 
