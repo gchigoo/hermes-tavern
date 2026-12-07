@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import sqlite3
 
 import pytest
 
@@ -1257,3 +1258,41 @@ def test_session_info_folds_titles_without_rewriting_storage(tmp_path, stored_ti
         "Use /rp resume to continue."
     )
     assert "River\nPilot" not in paused
+
+
+@pytest.mark.parametrize(
+    ("stored_name", "displayed_name"),
+    [
+        ("River\nPilot\tOne", "River Pilot One"),
+        (" \r\n\t ", "unknown card"),
+    ],
+)
+def test_status_folds_card_names_without_rewriting_storage(
+    tmp_path, stored_name, displayed_name
+):
+    """Status folds active and paused card names and leaves the card unchanged."""
+    db_path = tmp_path / "tavern.sqlite3"
+    store = TavernStore(db_path)
+    runtime = TavernRuntime(store)
+    card_id = store.save_card(parse_character_card({"name": "River Pilot", "first_mes": "Hi."}))
+    store.start_session(SESSION_KEY, card_id)
+    # Reproduce names stored before current import validation.
+    with sqlite3.connect(db_path) as conn:
+        conn.execute("UPDATE cards SET name = ? WHERE id = ?", (stored_name, card_id))
+
+    active = runtime.handle_command_sync(RPCommand("status", [], "/rp status"), Event())
+    assert active.splitlines()[0] == (
+        f"Active Hermes Tavern session with {displayed_name} (active)."
+    )
+    assert stored_name not in active
+
+    store.pause_session(SESSION_KEY)
+    paused = runtime.handle_command_sync(RPCommand("status", [], "/rp status"), Event())
+    assert paused == (
+        f"Paused Hermes Tavern session with {displayed_name}. "
+        "Use /rp resume to continue or /rp start <card> to begin a fresh session."
+    )
+    assert stored_name not in paused
+    with sqlite3.connect(db_path) as conn:
+        stored = conn.execute("SELECT name FROM cards WHERE id = ?", (card_id,)).fetchone()
+    assert stored == (stored_name,)
