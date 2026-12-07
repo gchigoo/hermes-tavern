@@ -1204,3 +1204,56 @@ def test_session_commands_fold_multiline_card_and_title(tmp_path):
     assert stored_session["title"] == stored_title
     assert stored_session["card_name"] == stored_name
     assert any(row["title"] == "Branch\nTwo" for row in stored_sessions)
+
+
+@pytest.mark.parametrize(
+    ("stored_titles", "displayed_titles"),
+    [
+        (("Atlas\nHarbor", "Arrival\r\nNight", "Opening\tBell"),
+         ("Atlas Harbor", "Arrival Night", "Opening Bell")),
+        (("\n\t", "", "\u00a0"), ("untitled", "untitled", "untitled")),
+    ],
+)
+def test_session_info_folds_titles_without_rewriting_storage(tmp_path, stored_titles, displayed_titles):
+    """Session info folds display lines and leaves stored titles unchanged."""
+    project_title, chapter_title, scene_title = stored_titles
+    store = TavernStore(tmp_path / "tavern.sqlite3")
+    runtime = TavernRuntime(store)
+    stored_name = "River\nPilot\tOne"
+    card_id = store.save_card(parse_character_card({"name": stored_name, "first_mes": "Hi."}))
+    session = store.start_session(SESSION_KEY, card_id)
+    stored_title = "Chapter\r\nOne\tDraft"
+    store.rename_session(session["id"], stored_title)
+    project = store.create_project(project_title)
+    chapter = store.create_chapter(project["id"], chapter_title)
+    scene = store.create_scene(chapter["id"], scene_title, session_id=session["id"])
+
+    info = runtime.handle_command_sync(
+        RPCommand("session", ["info"], "/rp session info"), Event()
+    )
+
+    assert f"Session: [{session['id'][:8]}] Chapter One Draft (active)" in info.splitlines()
+    assert "card: River Pilot One" in info.splitlines()
+    shown_project, shown_chapter, shown_scene = displayed_titles
+    assert f"Project: {shown_project}" in info.splitlines()
+    assert f"Chapter: {shown_chapter}" in info.splitlines()
+    assert f"Scene: {shown_scene}" in info.splitlines()
+    assert "\nPilot" not in info
+    assert "\r" not in info
+    assert store.get_active_session(SESSION_KEY)["title"] == stored_title
+    assert store.get_active_session(SESSION_KEY)["card_name"] == stored_name
+    context = store.get_novel_context_for_session(session["id"])
+    assert context["project_title"] == project_title
+    assert context["chapter_title"] == chapter_title
+    assert context["scene_title"] == scene_title
+    assert scene["id"] == context["scene_id"]
+
+    store.pause_session(SESSION_KEY)
+    paused = runtime.handle_command_sync(
+        RPCommand("session", ["info"], "/rp session info"), Event()
+    )
+    assert paused == (
+        f"Hermes Tavern session [{session['id'][:8]}] is paused (River Pilot One). "
+        "Use /rp resume to continue."
+    )
+    assert "River\nPilot" not in paused

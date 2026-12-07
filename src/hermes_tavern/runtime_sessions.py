@@ -34,7 +34,9 @@ def session_info(runtime: Any, event: Any) -> str:
     if session is None:
         paused = runtime.store.get_paused_session(session_key)
         if paused is not None:
-            card_name = paused.get("card_name") or paused.get("card_id") or "none"
+            card_name = _display_session_text(
+                paused.get("card_name") or paused.get("card_id") or "none"
+            ) or "none"
             short_id = (paused.get("id") or "")[:8]
             return (
                 f"Hermes Tavern session [{short_id}] is paused ({card_name}). "
@@ -42,9 +44,11 @@ def session_info(runtime: Any, event: Any) -> str:
             )
         return "No active Hermes Tavern session."
     short_id = (session.get("id") or "")[:8]
-    title = session.get("title") or "untitled"
+    title = _display_session_text(session.get("title") or "untitled") or "untitled"
     status = session.get("status") or "active"
-    card_name = session.get("card_name") or session.get("card_id") or "none"
+    card_name = _display_session_text(
+        session.get("card_name") or session.get("card_id") or "none"
+    ) or "none"
     preset_id = session.get("preset_id")
     lorebook_id = session.get("lorebook_id")
     content_mode = session.get("content_mode") or "safe"
@@ -68,9 +72,9 @@ def session_info(runtime: Any, event: Any) -> str:
     if novel_context is not None:
         lines.extend(
             [
-                f"Project: {novel_context['project_title']}",
-                f"Chapter: {novel_context['chapter_title']}",
-                f"Scene: {novel_context['scene_title']}",
+                f"Project: {_display_session_text(novel_context['project_title']) or 'untitled'}",
+                f"Chapter: {_display_session_text(novel_context['chapter_title']) or 'untitled'}",
+                f"Scene: {_display_session_text(novel_context['scene_title']) or 'untitled'}",
             ]
         )
     return "\n".join(lines)
