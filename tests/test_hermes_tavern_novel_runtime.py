@@ -326,6 +326,29 @@ def test_project_create_and_list_fold_multiline_titles(tmp_path):
     assert runtime.store.get_project(2)["title"] == " \n\t "
 
 
+def test_project_set_folds_multiline_title_without_rewriting_storage(tmp_path):
+    runtime = TavernRuntime(TavernStore(tmp_path / "tavern.sqlite3"))
+    event = Event()
+    raw = "雾港\r\n来信\t上"
+    project = runtime.store.create_project(raw)
+
+    selected = runtime.handle_command_sync(
+        RPCommand("project", ["set", str(project["id"])], f"/rp project set {project['id']}"),
+        event,
+    )
+    assert selected == f"Active novel project set: [{project['id']}] 雾港 来信 上"
+    assert raw not in selected
+    assert runtime.store.get_project(project["id"])["title"] == raw
+
+    blank = runtime.store.create_project(" \n\t ")
+    selected_blank = runtime.handle_command_sync(
+        RPCommand("project", ["set", str(blank["id"])], f"/rp project set {blank['id']}"),
+        event,
+    )
+    assert selected_blank == f"Active novel project set: [{blank['id']}] untitled"
+    assert runtime.store.get_project(blank["id"])["title"] == " \n\t "
+
+
 def test_project_list_includes_chapter_count_for_created_project(tmp_path):
     runtime = TavernRuntime(TavernStore(tmp_path / "tavern.sqlite3"))
 

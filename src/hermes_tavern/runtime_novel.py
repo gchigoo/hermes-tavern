@@ -687,7 +687,8 @@ def project_set(runtime: Any, command: RPCommand, event: Any) -> str:
     if project is None:
         return f"No novel project found: {project_id}"
     _project_set_active(runtime, event, project_id)
-    return f"Active novel project set: [{project['id']}] {project['title']}"
+    shown = _display_project_title(project["title"])
+    return f"Active novel project set: [{project['id']}] {shown}"
 
 
 _PROJECT_BRIEF_USAGE = (
