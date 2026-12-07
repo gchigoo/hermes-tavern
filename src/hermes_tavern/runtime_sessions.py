@@ -10,7 +10,13 @@ from typing import Any
 from hermes_tavern.commands import RPCommand
 from hermes_tavern.hermes_home import get_hermes_home
 from hermes_tavern.identity import session_key_from_event
-from hermes_tavern.runtime_utils import parse_pagination
+from hermes_tavern.runtime_utils import mobile_preview, parse_pagination
+
+
+def _display_session_text(value: Any) -> str:
+    """Fold stored session text onto one command-output line."""
+    raw = str(value or "")
+    return mobile_preview(raw, max(len(raw), 1))
 
 
 def session_command(runtime: Any, command: RPCommand, event: Any) -> str:
@@ -215,8 +221,10 @@ def sessions(runtime: Any, command: RPCommand, event: Any) -> str:
     for sess in scoped_sessions:
         short_id = (sess.get("id") or "")[:8]
         status = sess.get("status") or "unknown"
-        card_name = sess.get("card_name") or sess.get("card_id") or "no card"
-        title = sess.get("title") or ""
+        card_name = _display_session_text(
+            sess.get("card_name") or sess.get("card_id") or "no card"
+        )
+        title = _display_session_text(sess.get("title") or "")
         marker = " *" if sess.get("id") == active_id else ""
         title_part = f" — {title}" if title else ""
         lines.append(f"  [{short_id}] ({status}){marker} {card_name}{title_part}")
@@ -243,9 +251,11 @@ def switch(runtime: Any, command: RPCommand, event: Any) -> str:
     if not runtime.store.switch_to_session(session_key, target["id"]):
         return f"Session not found: {id_prefix}"
     short_id = (target.get("id") or "")[:8]
-    title = target.get("title") or ""
+    title = _display_session_text(target.get("title") or "")
     title_part = f" — {title}" if title else ""
-    card_name = target.get("card_name") or target.get("card_id") or "no card"
+    card_name = _display_session_text(
+        target.get("card_name") or target.get("card_id") or "no card"
+    )
     return f"Hermes Tavern switched to session [{short_id}]{title_part} ({card_name})."
 
 
@@ -277,8 +287,11 @@ def clone(runtime: Any, command: RPCommand, event: Any) -> str:
     title = " ".join(command.args).strip() if command.args else None
     cloned = runtime.store.clone_session(session["id"], session_key, title=title or None)
     short_id = (cloned.get("id") or "")[:8]
-    card_name = cloned.get("card_name") or cloned.get("card_id") or "no card"
-    title_part = f' "{title}"' if title else ""
+    card_name = _display_session_text(
+        cloned.get("card_name") or cloned.get("card_id") or "no card"
+    )
+    shown_title = _display_session_text(title or "")
+    title_part = f' "{shown_title}"' if shown_title else ""
     return (
         f"Hermes Tavern session cloned{title_part}: [{short_id}] ({card_name}, active). "
         f"Use /rp switch {short_id} to continue in the new branch."

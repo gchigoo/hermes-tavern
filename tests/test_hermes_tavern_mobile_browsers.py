@@ -1162,3 +1162,45 @@ def test_persona_commands_fold_multiline_names_without_rewriting_storage(tmp_pat
         stored = conn.execute("SELECT name FROM personas WHERE id = ?", (persona_id,)).fetchone()
     assert stored is not None
     assert stored[0] == stored_name
+
+
+def test_session_commands_fold_multiline_card_and_title(tmp_path):
+    """List, switch, and clone fold display text without rewriting storage."""
+    store = TavernStore(tmp_path / "tavern.sqlite3")
+    runtime = TavernRuntime(store)
+    stored_name = "River\nPilot\tOne"
+    card_id = store.save_card(parse_character_card({"name": stored_name, "first_mes": "Hi."}))
+    session = store.start_session(SESSION_KEY, card_id)
+    stored_title = "Chapter\r\nOne\tDraft"
+    store.rename_session(session["id"], stored_title)
+
+    listed = runtime.handle_command_sync(RPCommand("sessions", [], "/rp sessions"), Event())
+    listed_line = next(line for line in listed.splitlines() if line.startswith("  ["))
+    assert listed_line == (
+        f"  [{session['id'][:8]}] (active) * River Pilot One — Chapter One Draft"
+    )
+    assert "River\nPilot" not in listed
+    assert "Chapter\r\nOne" not in listed
+
+    switched = runtime.handle_command_sync(
+        RPCommand("switch", [session["id"][:8]], f"/rp switch {session['id'][:8]}"),
+        Event(),
+    )
+    assert switched == (
+        f"Hermes Tavern switched to session [{session['id'][:8]}] "
+        "— Chapter One Draft (River Pilot One)."
+    )
+
+    cloned = runtime.handle_command_sync(
+        RPCommand("clone", ["Branch\nTwo"], "/rp clone Branch\nTwo"),
+        Event(),
+    )
+    assert 'cloned "Branch Two":' in cloned
+    assert "(River Pilot One, active)." in cloned
+    assert "Branch\nTwo" not in cloned
+
+    stored_sessions = store.list_sessions_for_scope(SESSION_KEY, include_all=True)
+    stored_session = next(row for row in stored_sessions if row["id"] == session["id"])
+    assert stored_session["title"] == stored_title
+    assert stored_session["card_name"] == stored_name
+    assert any(row["title"] == "Branch\nTwo" for row in stored_sessions)
