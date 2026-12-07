@@ -33,7 +33,9 @@ def assets(runtime: Any, event: Any) -> str:
     if session is None:
         lines.append("active session: none")
     else:
-        lines.append(f"active card: {session.get('card_name') or 'none'}")
+        raw_card_name = str(session.get("card_name") or "")
+        card_name = mobile_preview(raw_card_name, max(len(raw_card_name), 1)) or "unknown card"
+        lines.append(f"active card: {card_name}")
         preset_name = "none"
         if session.get("preset_id"):
             preset = runtime.store.get_preset(session["preset_id"])

@@ -1326,3 +1326,30 @@ def test_paused_export_folds_card_name_without_rewriting_storage(
     stored = store.get_paused_session(SESSION_KEY)
     assert stored["id"] == session["id"]
     assert stored["card_name"] == stored_name
+
+
+@pytest.mark.parametrize(
+    ("stored_name", "displayed_name"),
+    [
+        ("River\nPilot\tOne", "River Pilot One"),
+        (" \r\n\t ", "unknown card"),
+    ],
+)
+def test_assets_folds_active_card_name_without_rewriting_storage(
+    tmp_path, stored_name, displayed_name
+):
+    db_path = tmp_path / "tavern.sqlite3"
+    store = TavernStore(db_path)
+    runtime = TavernRuntime(store)
+    card_id = store.save_card(parse_character_card({"name": "River Pilot"}))
+    session = store.start_session(SESSION_KEY, card_id)
+    with sqlite3.connect(db_path) as conn:
+        conn.execute("UPDATE cards SET name = ? WHERE id = ?", (stored_name, card_id))
+
+    response = runtime.handle_command_sync(RPCommand("assets", [], "/rp assets"), Event())
+
+    assert f"active card: {displayed_name}" in response.splitlines()
+    assert stored_name not in response
+    stored = store.get_active_session(SESSION_KEY)
+    assert stored["id"] == session["id"]
+    assert stored["card_name"] == stored_name
