@@ -609,6 +609,12 @@ def _display_project_title(title: object) -> str:
     return _mobile_preview(raw, max(len(raw), 1)) or "untitled"
 
 
+def _display_chapter_title(title: object) -> str:
+    """Fold a stored chapter title onto one command-output line."""
+    raw = str(title or "")
+    return _mobile_preview(raw, max(len(raw), 1)) or "untitled"
+
+
 def project_create(runtime: Any, command: RPCommand, event: Any) -> str:
     if len(command.args) < 2:
         return "Usage: /rp project create <title>"
@@ -1494,8 +1500,9 @@ def chapter_create(runtime: Any, command: RPCommand, event: Any) -> str:
     except ValueError:
         return f"No novel project found: {project_id}"
     _project_set_active(runtime, event, project_id)
+    shown = _display_chapter_title(chapter["title"])
     return (
-        f"Hermes Tavern chapter created: [{chapter['id']}] {chapter['title']} "
+        f"Hermes Tavern chapter created: [{chapter['id']}] {shown} "
         f"(Chapter {chapter['chapter_number']})"
     )
 

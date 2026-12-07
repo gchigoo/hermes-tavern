@@ -349,6 +349,32 @@ def test_project_set_folds_multiline_title_without_rewriting_storage(tmp_path):
     assert runtime.store.get_project(blank["id"])["title"] == " \n\t "
 
 
+def test_chapter_create_folds_multiline_title_without_rewriting_storage(tmp_path):
+    runtime = TavernRuntime(TavernStore(tmp_path / "tavern.sqlite3"))
+    event = Event()
+    project = runtime.store.create_project("Atlas")
+    raw = "雾港\r\n来信\t上"
+
+    created = runtime.handle_command_sync(
+        RPCommand(
+            "chapter",
+            ["create", str(project["id"]), raw],
+            f"/rp chapter create {project['id']} {raw}",
+        ),
+        event,
+    )
+    assert created == "Hermes Tavern chapter created: [1] 雾港 来信 上 (Chapter 1)"
+    assert raw not in created
+    assert runtime.store.get_chapter(1)["title"] == raw
+
+    blank = runtime.store.create_chapter(project["id"], " \n\t ")
+    assert runtime.store.get_chapter(blank["id"])["title"] == " \n\t "
+    from hermes_tavern.runtime_novel import _display_chapter_title
+
+    assert _display_chapter_title(runtime.store.get_chapter(blank["id"])["title"]) == "untitled"
+    assert runtime.store.get_chapter(blank["id"])["title"] == " \n\t "
+
+
 def test_project_list_includes_chapter_count_for_created_project(tmp_path):
     runtime = TavernRuntime(TavernStore(tmp_path / "tavern.sqlite3"))
 
