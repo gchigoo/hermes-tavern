@@ -1296,3 +1296,33 @@ def test_status_folds_card_names_without_rewriting_storage(
     with sqlite3.connect(db_path) as conn:
         stored = conn.execute("SELECT name FROM cards WHERE id = ?", (card_id,)).fetchone()
     assert stored == (stored_name,)
+
+
+@pytest.mark.parametrize(
+    ("stored_name", "displayed_name"),
+    [
+        ("River\nPilot\tOne", "River Pilot One"),
+        (" \r\n\t ", "unknown card"),
+    ],
+)
+def test_paused_export_folds_card_name_without_rewriting_storage(
+    tmp_path, stored_name, displayed_name
+):
+    db_path = tmp_path / "tavern.sqlite3"
+    store = TavernStore(db_path)
+    runtime = TavernRuntime(store)
+    card_id = store.save_card(parse_character_card({"name": "River Pilot"}))
+    session = store.start_session(SESSION_KEY, card_id)
+    store.pause_session(SESSION_KEY)
+    with sqlite3.connect(db_path) as conn:
+        conn.execute("UPDATE cards SET name = ? WHERE id = ?", (stored_name, card_id))
+
+    paused = runtime.handle_command_sync(RPCommand("export", [], "/rp export"), Event())
+
+    assert paused == (
+        f"Paused Hermes Tavern session with {displayed_name}. "
+        "Use /rp resume to continue or /rp start <card> to begin a fresh session."
+    )
+    stored = store.get_paused_session(SESSION_KEY)
+    assert stored["id"] == session["id"]
+    assert stored["card_name"] == stored_name

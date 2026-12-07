@@ -14,7 +14,7 @@ from hermes_tavern.importers.lorebooks import import_embedded_lorebook_from_card
 from hermes_tavern.runtime_utils import mobile_preview
 
 
-def _status_card_name(session: dict[str, Any]) -> str:
+def _display_card_name(session: dict[str, Any]) -> str:
     raw = str(session.get("card_name") or session.get("card_id") or "")
     return mobile_preview(raw, max(len(raw), 1)) or "unknown card"
 
@@ -47,7 +47,7 @@ def export(runtime: Any, command: RPCommand, event: Any) -> str:
     if session is None:
         paused = runtime.store.get_paused_session(session_key)
         if paused is not None:
-            card_name = paused.get("card_name") or paused.get("card_id") or "unknown card"
+            card_name = _display_card_name(paused)
             return (
                 f"Paused Hermes Tavern session with {card_name}. "
                 "Use /rp resume to continue or /rp start <card> to begin a fresh session."
@@ -178,13 +178,13 @@ def status(runtime: Any, event: Any) -> str:
     if session is None:
         paused = runtime.store.get_paused_session(session_key)
         if paused is not None:
-            card_name = _status_card_name(paused)
+            card_name = _display_card_name(paused)
             return (
                 f"Paused Hermes Tavern session with {card_name}. "
                 "Use /rp resume to continue or /rp start <card> to begin a fresh session."
             )
         return "No active Hermes Tavern session."
-    card_name = _status_card_name(session)
+    card_name = _display_card_name(session)
     return (
         f"Active Hermes Tavern session with {card_name} ({session['status']}).\n"
         f"content_mode: {session.get('content_mode') or 'safe'}\n"
