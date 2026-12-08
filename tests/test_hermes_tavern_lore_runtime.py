@@ -73,6 +73,47 @@ async def test_lore_runtime_test_reports_truncated_matches(tmp_path, matched_cou
 
 
 @pytest.mark.asyncio
+async def test_lore_runtime_test_folds_match_titles(tmp_path):
+    store = TavernStore(tmp_path / "tavern.sqlite3")
+    session_key = "telegram:chat:chat-1:thread:main:user:user-1"
+    store.start_session(session_key)
+    entries = (
+        ImportedLorebookEntry(
+            id="trail", title="Pond\r\n  Trail", content="A path beside the pond.",
+            keys=("pond",), position="after_char",
+        ),
+        ImportedLorebookEntry(
+            id="hours", title="Greenhouse\tVisiting\u2028Hours", content="Open mornings.",
+            keys=("greenhouse",), position="in_chat",
+        ),
+        ImportedLorebookEntry(
+            id="blank", title=" \n\t ", content="A place to rest.", keys=("bench",),
+        ),
+        ImportedLorebookEntry(
+            id="map", title="", content="A map at the entrance.", keys=("pond",),
+        ),
+    )
+    lorebook_id = store.save_lorebook(
+        ImportedLorebook(name="Garden Guide", source="test", raw={}, entries=entries, id="garden")
+    )
+    store.set_session_lorebook(session_key, lorebook_id)
+
+    response = await TavernRuntime(store).handle_command(
+        RPCommand("lore", ["test", "pond"], "/rp lore test pond"), Event()
+    )
+
+    lines = response.splitlines()
+    assert lines[0].startswith("Lorebook test: 2 matched, 2 excluded,")
+    assert "  + Pond Trail: key match: pond | position=after_char" in lines
+    assert "  - Greenhouse Visiting Hours: no primary key match | position=in_chat" in lines
+    assert "  - untitled: no primary key match | position=before_char" in lines
+    assert f"  + {lorebook_id}:map: key match: pond | position=before_char" in lines
+    assert {row["id"]: row["title"] for row in store.list_lorebook_entries(lorebook_id)} == {
+        f"{lorebook_id}:{entry.id}": entry.title for entry in entries
+    }
+
+
+@pytest.mark.asyncio
 async def test_lore_runtime_inspect_and_debug_report_omitted_primary_keys(tmp_path):
     store = TavernStore(tmp_path / "tavern.sqlite3")
     session_key = "telegram:chat:chat-1:thread:main:user:user-1"

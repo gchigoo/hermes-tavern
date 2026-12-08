@@ -410,7 +410,8 @@ def lore_test(runtime: Any, command: RPCommand, event: Any) -> str:
     if result.matches:
         lines.append("matched:")
         for match in result.matches[:8]:
-            lines.append(f"  + {match.title}: {match.reason} | position={match.position}")
+            title = mobile_preview(match.title, len(match.title)) or "untitled"
+            lines.append(f"  + {title}: {match.reason} | position={match.position}")
         if len(result.matches) > 8:
             lines.append(f"  ... {len(result.matches) - 8} more matched")
     else:
@@ -418,7 +419,8 @@ def lore_test(runtime: Any, command: RPCommand, event: Any) -> str:
     if result.excluded:
         lines.append("excluded sample:")
         for match in result.excluded[:8]:
-            lines.append(f"  - {match.title}: {match.reason} | position={match.position}")
+            title = mobile_preview(match.title, len(match.title)) or "untitled"
+            lines.append(f"  - {title}: {match.reason} | position={match.position}")
         if len(result.excluded) > 8:
             lines.append(f"  ... {len(result.excluded) - 8} more excluded")
     lines.append("debug: /rp lore debug")
