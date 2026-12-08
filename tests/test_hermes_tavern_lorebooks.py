@@ -1010,6 +1010,18 @@ def test_lorebook_matcher_skips_raw_json_without_a_secondary_filter(tmp_path, mo
 
 
 @pytest.mark.parametrize(
+    "nested_keys",
+    [
+        pytest.param(
+            "[" * (sys.getrecursionlimit() + 1) + '"moon"' + "]" * (sys.getrecursionlimit() + 1),
+            id="deep-json-list",
+        ),
+        pytest.param('["moon", ["moon"]]', id="shallow-json-list"),
+        pytest.param('["moon", {"key": "moon"}]', id="shallow-json-object"),
+        pytest.param(("moon", ("moon",)), id="shallow-tuple"),
+    ],
+)
+@pytest.mark.parametrize(
     ("key_field", "raw_json", "matched"),
     [
         pytest.param("keys_json", None, False, id="primary-default"),
@@ -1019,11 +1031,9 @@ def test_lorebook_matcher_skips_raw_json_without_a_secondary_filter(tmp_path, mo
         pytest.param("secondary_keys_json", '{"selective": false}', True, id="secondary-selective-off"),
     ],
 )
-def test_lorebook_matcher_handles_deeply_nested_keys(key_field, raw_json, matched):
-    depth = sys.getrecursionlimit() + 1
-    nested_json = "[" * depth + '"moon"' + "]" * depth
+def test_lorebook_matcher_handles_nested_keys(key_field, raw_json, matched, nested_keys):
     entry = {"id": "nested", "content": "Lore with nested keys", "keys_json": '["moon"]'}
-    entry[key_field] = nested_json
+    entry[key_field] = nested_keys
     if raw_json is not None:
         entry["raw_json"] = raw_json
     healthy = {"id": "healthy", "content": "Healthy lore", "keys_json": '["moon"]'}

@@ -159,11 +159,11 @@ def _entry_matches(row: dict[str, Any], haystack: str, haystack_lower: str) -> t
         return True, "constant"
     try:
         keys = _keys(row.get("keys_json") or row.get("keys"))
-    except RecursionError:
+    except (_InvalidKeyNesting, RecursionError):
         return False, "invalid key nesting"
     try:
         secondary = _keys(row.get("secondary_keys_json") or row.get("secondary_keys"))
-    except RecursionError:
+    except (_InvalidKeyNesting, RecursionError):
         if not stored_flag_is_false(row.get("raw_json"), "selective"):
             return False, "invalid key nesting"
         secondary = ()
@@ -219,6 +219,10 @@ def _any_key_matches(
     return False, ""
 
 
+class _InvalidKeyNesting(ValueError):
+    """A key sequence contains another container."""
+
+
 def _keys(value: Any) -> tuple[str, ...]:
     if isinstance(value, str):
         try:
@@ -226,10 +230,10 @@ def _keys(value: Any) -> tuple[str, ...]:
         except json.JSONDecodeError:
             return (value,) if value.strip() else ()
         return _keys(parsed)
-    if isinstance(value, list):
-        return tuple(str(item) for item in value if str(item).strip())
-    if isinstance(value, tuple):
-        return tuple(str(item) for item in value if str(item).strip())
+    if isinstance(value, (list, tuple)):
+        if any(isinstance(item, (list, tuple, dict)) for item in value):
+            raise _InvalidKeyNesting
+        return tuple(key for key in map(str, value) if key.strip())
     return ()
 
 

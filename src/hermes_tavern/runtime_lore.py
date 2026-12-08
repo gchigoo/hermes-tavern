@@ -83,6 +83,8 @@ def _safe_lore_keys(value: Any, *, for_export: bool = False) -> list[str]:
         inspection_decodes_left -= 1
     if not isinstance(value, list):
         return []
+    if not for_export and any(isinstance(item, (list, tuple, dict)) for item in value):
+        return []
     keys = [str(item) for item in value]
     if for_export:
         return keys
