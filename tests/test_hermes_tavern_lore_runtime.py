@@ -116,6 +116,34 @@ async def test_lore_runtime_inspect_and_debug_report_omitted_primary_keys(tmp_pa
 
 
 @pytest.mark.asyncio
+async def test_lore_runtime_inspect_previews_multiline_activation_keys(tmp_path):
+    store = TavernStore(tmp_path / "tavern.sqlite3")
+    primary = "moon\r\ntide"
+    secondary = "night\twatch\u2028shift"
+    entry = ImportedLorebookEntry(
+        id="multiline", title="Multiline", content="Content",
+        keys=(primary, "star", "orbit", "comet"),
+        secondary_keys=(secondary, "sky", "cloud", "dawn"),
+    )
+    lorebook_id = store.save_lorebook(
+        ImportedLorebook(name="Atlas", source="test", raw={}, entries=(entry,), id="atlas")
+    )
+    runtime = TavernRuntime(store)
+
+    response = await runtime.handle_command(
+        RPCommand("lore", ["inspect", lorebook_id], f"/rp lore inspect {lorebook_id}"), Event()
+    )
+
+    assert (
+        "  - Multiline [enabled, secondary=4]: keys=[moon tide, star, orbit, ... (+1)] "
+        "secondary-keys=[night watch shift, sky, cloud, ... (+1)] — Content | position=before_char | order=0"
+    ) in response.splitlines()
+    stored = store.list_lorebook_entries(lorebook_id)[0]
+    assert json.loads(stored["keys_json"]) == list(entry.keys)
+    assert json.loads(stored["secondary_keys_json"]) == list(entry.secondary_keys)
+
+
+@pytest.mark.asyncio
 async def test_lore_runtime_inspect_and_debug_distinguish_inactive_secondary_filters(tmp_path):
     store = TavernStore(tmp_path / "tavern.sqlite3")
     session_key = "telegram:chat:chat-1:thread:main:user:user-1"
