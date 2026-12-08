@@ -449,6 +449,53 @@ async def test_lore_list_previews_newline_and_blank_sources(tmp_path):
 
 
 @pytest.mark.asyncio
+async def test_lore_list_folds_names(tmp_path):
+    store = TavernStore(tmp_path / "tavern.sqlite3")
+    long_id = "lb-long-name-0123456789abcdef"
+    blank_id = "lb-blank-name-0123456789abcdef"
+    empty_id = "lb-empty-name-0123456789abcdef"
+    raw_name = (
+        "  River Atlas\r\n\tfor the Northern Expedition and its Long-Forgotten Observatory "
+        "with Field Notes on the Flooded Archives and the Cartographers of the Upper Valley  "
+    )
+    display_name = (
+        "River Atlas for the Northern Expedition and its Long-Forgotten Observatory "
+        "with Field Notes on the Flooded Archives and the Cartographers of the Upper Valley"
+    )
+    blank_name = " \r\n\t "
+    store.save_lorebook(ImportedLorebook(
+        id=long_id,
+        name=raw_name,
+        source="lorebooks/atlas.json",
+        raw={},
+        entries=(
+            ImportedLorebookEntry(id="river", title="River", content="River lore"),
+            ImportedLorebookEntry(id="moon", title="Moon", content="Moon lore", enabled=False),
+        ),
+    ))
+    store.save_lorebook(ImportedLorebook(
+        id=blank_id, name=blank_name, source="blank.json", raw={}, entries=(),
+    ))
+    store.save_lorebook(ImportedLorebook(
+        id=empty_id, name="", source="empty.json", raw={}, entries=(),
+    ))
+
+    listed = await TavernRuntime(store).handle_command(
+        RPCommand("lore", ["list"], "/rp lore list"), Event(),
+    )
+
+    header, *rows = listed.splitlines()
+    assert header == "Hermes Tavern lorebooks:"
+    assert sorted(rows) == sorted([
+        f"  {display_name} ({long_id}) source: lorebooks/atlas.json: 2 entries, 1 enabled",
+        f"  untitled ({blank_id}) source: blank.json: 0 entries, 0 enabled",
+        f"  untitled ({empty_id}) source: empty.json: 0 entries, 0 enabled",
+    ])
+    names = {row["id"]: row["name"] for row in store.list_lorebooks()}
+    assert names == {long_id: raw_name, blank_id: blank_name, empty_id: ""}
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize(
     ("relative_path", "message"),
     [

@@ -268,9 +268,10 @@ def lore_list(runtime: Any) -> str:
     for lorebook in lorebooks:
         # 换行和连续空白压成单行，超过 48 个字符截断；空白来源显示为空。
         source = mobile_preview(lorebook.get("source") or "", 48)
+        raw_name = str(lorebook["name"] or "")
         lines.append(
             "  {name} ({id}) source: {source}: {entry_count} entries, {enabled_count} enabled".format(
-                name=lorebook["name"],
+                name=mobile_preview(raw_name, len(raw_name)) or "untitled",
                 id=lorebook["id"],
                 source=source,
                 entry_count=lorebook.get("entry_count") or 0,
