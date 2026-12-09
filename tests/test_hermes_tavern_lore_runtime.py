@@ -497,6 +497,56 @@ async def test_lore_list_folds_names(tmp_path):
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
+    ("raw_name", "display_name"),
+    [
+        pytest.param(
+            "  River Atlas\r\n\t for the Northern Expedition and its Long-Forgotten Observatory "
+            "with Field Notes on the Flooded Archives and the Cartographers of the Upper Valley  ",
+            "River Atlas for the Northern Expedition and its Long-Forgotten Observatory "
+            "with Field Notes on the Flooded Archives and the Cartographers of the Upper Valley",
+            id="long-multiline",
+        ),
+        pytest.param("", "untitled", id="empty"),
+        pytest.param(" \r\n\t ", "untitled", id="whitespace-only"),
+    ],
+)
+async def test_lore_inspect_folds_name(tmp_path, raw_name, display_name):
+    store = TavernStore(tmp_path / "tavern.sqlite3")
+    lorebook_id = "atlas-0123456789abcdef"
+    store.save_lorebook(ImportedLorebook(
+        id=lorebook_id,
+        name=raw_name,
+        source="atlas.json",
+        raw={"name": raw_name},
+        entries=(ImportedLorebookEntry(
+            id="moon", title="Moon", content="The moon is cracked.",
+            keys=("moon",), position="after_char", insertion_order=7,
+        ),),
+    ))
+    stored_before = store.get_lorebook(lorebook_id)
+    assert stored_before is not None
+    assert stored_before["id"] == lorebook_id
+    assert stored_before["name"] == raw_name
+
+    response = await TavernRuntime(store).handle_command(
+        RPCommand("lore", ["inspect", lorebook_id], f"/rp lore inspect {lorebook_id}"), Event(),
+    )
+
+    short_id = lorebook_id[:8]
+    assert response.splitlines() == [
+        f"Lorebook: {display_name} ({short_id})",
+        "source: atlas.json",
+        "entries: 1 total, 1 enabled, 0 constant, 0 regex",
+        "showing entries 1-1 of 1 (page 1/1)",
+        "  - Moon [enabled]: keys=[moon] — The moon is cracked. | position=after_char | order=7",
+        f"use: /rp lore use {short_id}",
+        "test: /rp lore test <message>",
+    ]
+    assert store.get_lorebook(lorebook_id) == stored_before
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
     ("relative_path", "message"),
     [
         ("missing.json", "Lorebook file not found: {path}"),

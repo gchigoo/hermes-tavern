@@ -309,8 +309,10 @@ def lore_inspect(runtime: Any, command: RPCommand) -> str:
     page = min(page, total_pages)
     offset = (page - 1) * limit
     page_entries = entries[offset : offset + limit]
+    raw_name = str(lorebook["name"] or "")
+    name = mobile_preview(raw_name, len(raw_name)) or "untitled"
     lines = [
-        f"Lorebook: {lorebook['name']} ({lorebook['id'][:8]})",
+        f"Lorebook: {name} ({lorebook['id'][:8]})",
         f"source: {lorebook.get('source', 'imported')}",
         f"entries: {total} total, {enabled_count} enabled, {constant_count} constant, {regex_count} regex",
         f"showing entries {offset + 1 if total else 0}-{offset + len(page_entries)} of {total} (page {page}/{total_pages})",
