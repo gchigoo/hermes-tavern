@@ -2478,11 +2478,21 @@ async def test_runtime_card_import_success(tmp_path):
 
 
 @pytest.mark.asyncio
-async def test_runtime_card_import_embedded_lorebook_is_saved_and_reported(tmp_path):
-    import json as _json
-
+@pytest.mark.parametrize(
+    ("book_name", "display_name"),
+    [
+        ("Alice World", "Alice World"),
+        ("Alice\r\n\tWorld  Atlas", "Alice World Atlas"),
+        ("Alice " + "W" * 170, "Alice " + "W" * 170),
+    ],
+)
+async def test_runtime_card_import_embedded_lorebook_is_saved_and_reported(
+    tmp_path, book_name, display_name
+):
+    card = _v3_card_with_embedded_book("Alice")
+    card["data"]["character_book"]["name"] = book_name
     card_file = tmp_path / "alice.json"
-    card_file.write_text(_json.dumps(_v3_card_with_embedded_book("Alice")))
+    card_file.write_text(_json.dumps(card))
     store = TavernStore(tmp_path / "tavern.sqlite3")
     runtime = TavernRuntime(store)
 
@@ -2492,11 +2502,13 @@ async def test_runtime_card_import_embedded_lorebook_is_saved_and_reported(tmp_p
     )
 
     assert "Imported card: Alice" in response
-    assert "embedded lorebook: Alice World" in response
     lorebooks = store.list_lorebooks()
     assert len(lorebooks) == 1
-    assert lorebooks[0]["name"] == "Alice World"
+    assert lorebooks[0]["name"] == book_name
     assert lorebooks[0]["entry_count"] == 2
+    short_id = lorebooks[0]["id"][:8]
+    assert f"embedded lorebook: {display_name} ({short_id}), 2 entries" in response.splitlines()
+    assert f"lore: /rp lore inspect {short_id} | /rp lore use {short_id}" in response.splitlines()
 
 
 @pytest.mark.asyncio

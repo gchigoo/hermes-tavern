@@ -233,8 +233,9 @@ def card_import(runtime: Any, command: RPCommand, event: Any) -> str:
     embedded_lorebook = import_embedded_lorebook_from_card(card)
     if embedded_lorebook is not None:
         lorebook_id = runtime.store.save_lorebook(embedded_lorebook)
+        lorebook_name = mobile_preview(embedded_lorebook.name, len(embedded_lorebook.name))
         lines.append(
-            f"embedded lorebook: {embedded_lorebook.name} ({lorebook_id[:8]}), {len(embedded_lorebook.entries)} entries"
+            f"embedded lorebook: {lorebook_name} ({lorebook_id[:8]}), {len(embedded_lorebook.entries)} entries"
         )
         lines.append(f"lore: /rp lore inspect {lorebook_id[:8]} | /rp lore use {lorebook_id[:8]}")
     lines.append(f"inspect: /rp card inspect {short_id}")
