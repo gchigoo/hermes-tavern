@@ -10,7 +10,7 @@ import pytest
 from plugins.hermes_tavern.commands import RPCommand, parse_rp_command
 from plugins.hermes_tavern.db import TavernStore
 from plugins.hermes_tavern.importers.cards import parse_character_card
-from plugins.hermes_tavern.importers.lorebooks import import_st_lorebook_json
+from plugins.hermes_tavern.importers.lorebooks import ImportedLorebook, import_st_lorebook_json
 from plugins.hermes_tavern.importers.personas import ImportedPersona
 from plugins.hermes_tavern.importers.presets import import_st_preset_json
 from plugins.hermes_tavern.runtime import TavernRuntime
@@ -449,6 +449,51 @@ def test_assets_command_summarizes_cards_presets_lorebooks_and_active_bindings(t
     assert "/rp cards" in response
     assert "/rp preset list" in response
     assert "/rp lore list" in response
+
+
+@pytest.mark.parametrize(
+    ("raw_name", "display_name"),
+    [
+        ("Library\r\n\tNorth  Wing", "Library North Wing"),
+        ("Library\n" + "W" * 170, "Library " + "W" * 170),
+        ("", "untitled"),
+        (" \n\t ", "untitled"),
+    ],
+)
+def test_runtime_assets_folds_active_lorebook_name(tmp_path, raw_name, display_name):
+    store = TavernStore(tmp_path / "tavern.sqlite3")
+    store.save_card(parse_character_card({"name": "Alice"}))
+    lorebook_id = store.save_lorebook(
+        ImportedLorebook(name=raw_name, source="test", raw={}, entries=())
+    )
+    runtime = TavernRuntime(store)
+    event = Event()
+    command = RPCommand("assets", [], "/rp assets")
+    runtime.handle_command_sync(RPCommand("start", ["Alice"], "/rp start Alice"), event)
+    assert "active lorebook: none" in runtime.handle_command_sync(command, event).splitlines()
+    runtime.handle_command_sync(RPCommand("lore", ["use", lorebook_id], "/rp lore use"), event)
+
+    lines = runtime.handle_command_sync(command, event).splitlines()
+
+    assert f"active lorebook: {display_name}" in lines
+    assert lines[-1] == "next: /rp cards | /rp preset list | /rp lore list"
+    assert store.get_lorebook(lorebook_id)["name"] == raw_name
+    session = store.get_active_session("telegram:chat:chat-1:thread:main:user:user-1")
+    assert session["lorebook_id"] == lorebook_id
+
+
+def test_runtime_assets_shows_id_when_active_lorebook_is_missing(tmp_path):
+    store = TavernStore(tmp_path / "tavern.sqlite3")
+    store.save_card(parse_character_card({"name": "Alice"}))
+    runtime = TavernRuntime(store)
+    event = Event()
+    runtime.handle_command_sync(RPCommand("start", ["Alice"], "/rp start Alice"), event)
+    scope = "telegram:chat:chat-1:thread:main:user:user-1"
+    assert store.set_session_lorebook(scope, "missing-lorebook")
+
+    response = runtime.handle_command_sync(RPCommand("assets", [], "/rp assets"), event)
+
+    assert "active lorebook: missing-lorebook" in response.splitlines()
 
 
 # ── Phase 17: cards pagination ────────────────────────────────────────────────

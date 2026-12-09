@@ -43,7 +43,11 @@ def assets(runtime: Any, event: Any) -> str:
         lorebook_name = "none"
         if session.get("lorebook_id"):
             lorebook = runtime.store.get_lorebook(session["lorebook_id"])
-            lorebook_name = (lorebook or {}).get("name", session["lorebook_id"])
+            if lorebook is None:
+                lorebook_name = session["lorebook_id"]
+            else:
+                raw_name = str(lorebook.get("name") or "")
+                lorebook_name = mobile_preview(raw_name, len(raw_name)) or "untitled"
         lines.append(f"active preset: {preset_name}")
         lines.append(f"active lorebook: {lorebook_name}")
     lines.append("next: /rp cards | /rp preset list | /rp lore list")
