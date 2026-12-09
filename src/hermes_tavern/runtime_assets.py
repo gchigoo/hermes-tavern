@@ -333,7 +333,8 @@ def card_inspect(runtime: Any, command: RPCommand) -> str:
     embedded = _embedded_lorebook_from_stored_card(card, data)
     if embedded is not None:
         lorebook_id = runtime.store.save_lorebook(embedded)
-        lines.append(f"embedded lorebook: {embedded.name} ({lorebook_id[:8]}), {len(embedded.entries)} entries")
+        lorebook_name = mobile_preview(embedded.name, len(embedded.name))
+        lines.append(f"embedded lorebook: {lorebook_name} ({lorebook_id[:8]}), {len(embedded.entries)} entries")
         lines.append(f"lore inspect: /rp lore inspect {lorebook_id[:8]}")
     else:
         lines.append("embedded lorebook: none")

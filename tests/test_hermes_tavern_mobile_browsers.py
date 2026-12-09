@@ -230,6 +230,46 @@ def test_card_inspect_reports_embedded_lorebook_without_raw_dump(tmp_path):
     assert '"character_book"' not in response
 
 
+@pytest.mark.parametrize(
+    ("name", "stored_name", "display_name"),
+    [
+        ("  Alice\r\nWorld\tMap  ", "  Alice\r\nWorld\tMap  ", "Alice World Map"),
+        ("星" * 160 + "\nMap", "星" * 160 + "\nMap", "星" * 160 + " Map"),
+        (" \n\t ", "Alice embedded lorebook", "Alice embedded lorebook"),
+    ],
+    ids=["multiline", "long", "default"],
+)
+def test_card_inspect_folds_embedded_lorebook_name(tmp_path, name, stored_name, display_name):
+    store = TavernStore(tmp_path / "tavern.sqlite3")
+    store.save_card(
+        parse_character_card(
+            {
+                "spec": "chara_card_v3",
+                "spec_version": "3.0",
+                "data": {
+                    "name": "Alice",
+                    "character_book": {
+                        "name": name,
+                        "entries": {"0": {"key": ["moon"], "content": "A lunar archive."}},
+                    },
+                },
+            }
+        )
+    )
+    runtime = TavernRuntime(store)
+    command = parse_rp_command("/rp card inspect Alice")
+    assert command is not None
+
+    lines = runtime.handle_command_sync(command, Event()).splitlines()
+
+    book, = store.list_lorebooks()
+    assert book["name"] == stored_name
+    short_id = book["id"][:8]
+    assert f"embedded lorebook: {display_name} ({short_id}), 1 entries" in lines
+    assert f"lore inspect: /rp lore inspect {short_id}" in lines
+    assert store.get_lorebook(short_id)["id"] == book["id"]
+
+
 def test_card_inspect_reports_no_embedded_lorebook_for_plain_card(tmp_path):
     store = TavernStore(tmp_path / "tavern.sqlite3")
     store.save_card(parse_character_card({"name": "Plain", "description": "No book."}))
