@@ -372,7 +372,9 @@ def lore_use(runtime: Any, command: RPCommand, event: Any) -> str:
     runtime.store.set_session_lorebook(session_key, lorebook["id"])
     entries = runtime.store.list_lorebook_entries(lorebook["id"])
     enabled = sum(1 for entry in entries if _as_status_bool(entry.get("enabled")))
-    return f"Hermes Tavern lorebook bound: {lorebook['name']} ({lorebook['id']})\nenabled entries: {enabled}"
+    raw_name = str(lorebook["name"] or "")
+    name = mobile_preview(raw_name, len(raw_name)) or "untitled"
+    return f"Hermes Tavern lorebook bound: {name} ({lorebook['id']})\nenabled entries: {enabled}"
 
 
 def lore_clear(runtime: Any, event: Any) -> str:

@@ -547,6 +547,45 @@ async def test_lore_inspect_folds_name(tmp_path, raw_name, display_name):
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
+    ("raw_name", "display_name"),
+    [
+        (
+            "  River Atlas\r\n\tfor the Northern Expedition and its Long-Forgotten Observatory  ",
+            "River Atlas for the Northern Expedition and its Long-Forgotten Observatory",
+        ),
+        ("", "untitled"),
+        (" \r\n\t ", "untitled"),
+    ],
+)
+async def test_lore_use_folds_name(tmp_path, raw_name, display_name):
+    store = TavernStore(tmp_path / "tavern.sqlite3")
+    session_key = "telegram:chat:chat-1:thread:main:user:user-1"
+    store.start_session(session_key)
+    lorebook_id = "bind-atlas-0123456789abcdef"
+    store.save_lorebook(ImportedLorebook(
+        id=lorebook_id,
+        name=raw_name,
+        source="atlas.json",
+        raw={"name": raw_name},
+        entries=(ImportedLorebookEntry(id="moon", title="Moon", content="Moon", keys=("moon",)),),
+    ))
+    stored_before = store.get_lorebook(lorebook_id)
+    assert stored_before is not None and stored_before["name"] == raw_name
+
+    response = await TavernRuntime(store).handle_command(
+        RPCommand("lore", ["use", lorebook_id], f"/rp lore use {lorebook_id}"), Event(),
+    )
+
+    assert response.splitlines() == [
+        f"Hermes Tavern lorebook bound: {display_name} ({lorebook_id})",
+        "enabled entries: 1",
+    ]
+    assert store.get_lorebook(lorebook_id) == stored_before
+    assert _parse_session_from_runtime(TavernRuntime(store), session_key)["lorebook_id"] == lorebook_id
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
     ("relative_path", "message"),
     [
         ("missing.json", "Lorebook file not found: {path}"),
