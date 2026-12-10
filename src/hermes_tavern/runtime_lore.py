@@ -442,7 +442,12 @@ def lore_debug(runtime: Any, event: Any) -> str:
         return "No lorebook bound to this session."
     lorebook = runtime.store.get_lorebook(lorebook_id)
     entries = runtime.store.list_lorebook_entries(lorebook_id)
-    lines = [f"Lorebook: {(lorebook or {}).get('name', lorebook_id)} ({lorebook_id})", f"entries: {len(entries)}"]
+    if lorebook is None:
+        display_name = lorebook_id
+    else:
+        raw_name = str(lorebook.get('name') or '')
+        display_name = mobile_preview(raw_name, len(raw_name)) or 'untitled'
+    lines = [f"Lorebook: {display_name} ({lorebook_id})", f"entries: {len(entries)}"]
     for entry in entries:
         keys = _safe_lore_keys(entry.get("keys_json"))
         secondary = _safe_lore_keys(entry.get("secondary_keys_json"))

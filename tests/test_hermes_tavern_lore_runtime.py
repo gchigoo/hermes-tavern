@@ -114,6 +114,35 @@ async def test_lore_runtime_test_folds_match_titles(tmp_path):
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("name", "display_name"),
+    [
+        ("Archive\r\n\t" + "Garden " * 16 + "\u2028Atlas", "Archive " + "Garden " * 16 + "Atlas"),
+        (" \n\t ", "untitled"),
+    ],
+)
+async def test_lore_debug_folds_lorebook_name(tmp_path, name, display_name):
+    store = TavernStore(tmp_path / "tavern.sqlite3")
+    session_key = "telegram:chat:chat-1:thread:main:user:user-1"
+    store.start_session(session_key)
+    entry = ImportedLorebookEntry(id="moon", title="Moon", content="Content", keys=("moon",))
+    lorebook_id = store.save_lorebook(
+        ImportedLorebook(name=name, source="test", raw={"name": name}, entries=(entry,), id="atlas")
+    )
+    store.set_session_lorebook(session_key, lorebook_id)
+    runtime = TavernRuntime(store)
+
+    response = await runtime.handle_command(RPCommand("lore", ["debug"], "/rp lore debug"), Event())
+
+    header, count, detail = response.splitlines()
+    assert header == f"Lorebook: {display_name} ({lorebook_id})"
+    assert count == "entries: 1"
+    assert detail.startswith("  - Moon: enabled, keys=['moon']")
+    assert store.get_lorebook(lorebook_id)["name"] == name
+    assert store.get_active_session(session_key)["lorebook_id"] == lorebook_id
+
+
+@pytest.mark.asyncio
 async def test_lore_runtime_inspect_and_debug_report_omitted_primary_keys(tmp_path):
     store = TavernStore(tmp_path / "tavern.sqlite3")
     session_key = "telegram:chat:chat-1:thread:main:user:user-1"
