@@ -239,8 +239,9 @@ def start(runtime: Any, command: RPCommand, event: Any) -> str:
     if embedded_lorebook is not None:
         lorebook_id = runtime.store.save_lorebook(embedded_lorebook)
         if runtime.store.set_session_lorebook(session_key_from_event(event), lorebook_id):
+            display_name = mobile_preview(embedded_lorebook.name, len(embedded_lorebook.name)) or "untitled"
             lines.append(
-                f"embedded lorebook bound: {embedded_lorebook.name} ({lorebook_id[:8]}), {len(embedded_lorebook.entries)} entries"
+                f"embedded lorebook bound: {display_name} ({lorebook_id[:8]}), {len(embedded_lorebook.entries)} entries"
             )
     if greeting:
         runtime.store.append_message(session["id"], "assistant", greeting)

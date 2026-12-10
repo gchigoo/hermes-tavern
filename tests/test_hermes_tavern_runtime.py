@@ -108,10 +108,20 @@ async def test_runtime_start_card_opens_session_and_returns_greeting(tmp_path):
 
 
 @pytest.mark.asyncio
-async def test_runtime_start_card_auto_binds_embedded_lorebook(tmp_path):
+@pytest.mark.parametrize(
+    ("name", "display_name"),
+    [
+        ("Alice World", "Alice World"),
+        (" Alice\r\nWorld\tNotes ", "Alice World Notes"),
+        (f"{'A' * 125}\nWorld", f"{'A' * 125} World"),
+    ],
+)
+async def test_runtime_start_card_auto_binds_embedded_lorebook(tmp_path, name, display_name):
     store = TavernStore(tmp_path / "tavern.sqlite3")
     store.migrate()
-    store.save_card(parse_character_card(_v3_card_with_embedded_book("Alice")))
+    raw = _v3_card_with_embedded_book("Alice")
+    raw["data"]["character_book"]["name"] = name
+    store.save_card(parse_character_card(raw))
     runtime = TavernRuntime(store)
 
     response = await runtime.handle_command(
@@ -119,12 +129,18 @@ async def test_runtime_start_card_auto_binds_embedded_lorebook(tmp_path):
         Event(),
     )
 
-    assert "embedded lorebook bound: Alice World" in response
     session = store.get_active_session("telegram:chat:chat-1:thread:main:user:user-1")
-    assert session["lorebook_id"]
-    lorebook = store.get_lorebook(session["lorebook_id"])
-    assert lorebook["name"] == "Alice World"
-    entries = store.list_lorebook_entries(session["lorebook_id"])
+    lorebook_id = session["lorebook_id"]
+    assert lorebook_id
+    assert response.splitlines() == [
+        "Started Hermes Tavern session with Alice.",
+        f"embedded lorebook bound: {display_name} ({lorebook_id[:8]}), 2 entries",
+        "",
+        "Hello from embedded card.",
+    ]
+    lorebook = store.get_lorebook(lorebook_id)
+    assert lorebook["name"] == name
+    entries = store.list_lorebook_entries(lorebook_id)
     assert len(entries) == 2
 
 
