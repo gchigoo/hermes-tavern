@@ -102,6 +102,33 @@ def test_lore_import_uses_single_json_attachment(tmp_path):
     assert "inspect: /rp lore inspect " in imported
 
 
+def test_lore_import_folds_receipt_name_without_changing_stored_lorebook(tmp_path):
+    name = "  Moon\r\nAtlas\t  " + "volumes " * 20 + "Complete  "
+    lore_file = tmp_path / "atlas.json"
+    lore_file.write_text(
+        json.dumps({"name": name, "entries": [{"comment": "Moon", "content": "The moon."}]}),
+        encoding="utf-8",
+    )
+    store = TavernStore(tmp_path / "tavern.sqlite3")
+    runtime = TavernRuntime(store)
+
+    receipt = runtime.handle_command_sync(
+        RPCommand("lore", ["import"], "/rp lore import"),
+        Event([str(lore_file)]),
+    )
+
+    (saved,) = store.list_lorebooks()
+    assert saved["name"] == name
+    lorebook_id = saved["id"]
+    assert receipt.splitlines() == [
+        "Imported ST lorebook: Moon Atlas " + "volumes " * 20 + "Complete",
+        f"id: {lorebook_id}",
+        "entries: 1",
+        f"use: /rp lore use {lorebook_id[:8]}",
+        f"inspect: /rp lore inspect {lorebook_id[:8]}",
+    ]
+
+
 def test_lore_import_explicit_path_includes_mobile_followups(tmp_path):
     lore_file = tmp_path / "explicit-atlas.json"
     lore_file.write_text(

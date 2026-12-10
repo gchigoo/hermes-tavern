@@ -250,8 +250,9 @@ def lore_import(runtime: Any, command: RPCommand, event: Any) -> str:
         return "Lorebook import failed: unable to read the file."
     lorebook_id = runtime.store.save_lorebook(lorebook)
     runtime.store.set_last_lorebook(lorebook_id)
+    display_name = mobile_preview(lorebook.name, len(lorebook.name)) or "untitled"
     return (
-        f"Imported ST lorebook: {lorebook.name}\n"
+        f"Imported ST lorebook: {display_name}\n"
         f"id: {lorebook_id}\n"
         f"entries: {len(lorebook.entries)}\n"
         f"use: /rp lore use {lorebook_id[:8]}\n"
