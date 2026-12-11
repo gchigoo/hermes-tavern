@@ -630,6 +630,45 @@ def test_cards_bad_limit_returns_usage(tmp_path):
 
 # ── Phase 17: preset inspect improved ────────────────────────────────────────
 
+@pytest.mark.parametrize(
+    ("raw_name", "display_name"),
+    [
+        ("North\r\n\tWing  Sample", "North Wing Sample"),
+        ("North Wing", "North Wing"),
+        (" \r\n\t ", ""),
+    ],
+    ids=["multiline", "ordinary", "whitespace-only"],
+)
+def test_preset_import_receipt_folds_name(tmp_path, raw_name, display_name):
+    """JSON 导入回执折叠预设名，存储保留原名，use/inspect 使用完整 id。"""
+    preset_file = tmp_path / "sample-preset.json"
+    preset_file.write_text(
+        json.dumps(
+            {
+                "name": raw_name,
+                "prompts": [{"name": "style", "content": "Write plainly."}],
+            }
+        ),
+        encoding="utf-8",
+    )
+    store = TavernStore(tmp_path / "tavern.sqlite3")
+    runtime = TavernRuntime(store)
+
+    response = runtime.handle_command_sync(
+        RPCommand("preset", ["import", str(preset_file)], f"/rp preset import {preset_file}"),
+        Event(),
+    )
+
+    preset_id = store.list_presets()[0]["id"]
+    lines = response.splitlines()
+    assert lines[0] == f"Imported ST preset: {display_name or preset_id}"
+    assert lines[-2:] == [
+        f"use: /rp preset use {preset_id}",
+        f"inspect: /rp preset inspect {preset_id}",
+    ]
+    assert store.get_preset(preset_id)["name"] == raw_name
+
+
 def test_preset_inspect_shows_aggregate_risk_counts(tmp_path):
     store = TavernStore(tmp_path / "tavern.sqlite3")
     preset = import_st_preset_json({

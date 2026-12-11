@@ -127,8 +127,10 @@ def preset_import(runtime: Any, command: RPCommand, event: Any) -> str:
     preset_id = runtime.store.save_preset(preset)
     runtime.store.set_last_preset(preset_id)
     counts = module_risk_counts(preset.modules)
+    # 回执只折叠展示名；空白名回退到完整 id。存储保持原名，后续命令仍用完整 id。
+    display_name = mobile_preview(preset.name, len(preset.name)) or preset_id
     lines = [
-        f"Imported ST preset: {preset.name}",
+        f"Imported ST preset: {display_name}",
         f"id: {preset_id}",
         "modules:",
     ]
@@ -137,8 +139,8 @@ def preset_import(runtime: Any, command: RPCommand, event: Any) -> str:
             suffix = " disabled" if key in {"jailbreak", "disallowed"} else ""
             lines.append(f"  {key}: {counts[key]}{suffix}")
     lines.append("Jailbreak/disallowed modules are preserved as disabled imported assets and are not active system prompts.")
-    lines.append(f"use: /rp preset use {preset_id[:8]}")
-    lines.append(f"inspect: /rp preset inspect {preset_id[:8]}")
+    lines.append(f"use: /rp preset use {preset_id}")
+    lines.append(f"inspect: /rp preset inspect {preset_id}")
     return "\n".join(lines)
 
 
