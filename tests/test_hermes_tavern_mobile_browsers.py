@@ -77,7 +77,9 @@ def test_cards_command_folds_multiline_names_without_rewriting_storage(tmp_path)
     assert runtime.handle_command_sync(start, Event()).startswith(
         f"Started Hermes Tavern session with {stored_name}."
     )
-    assert f"Card: {stored_name} ({card_id[:8]})" in runtime.handle_command_sync(inspect, Event())
+    assert runtime.handle_command_sync(inspect, Event()).splitlines()[0] == (
+        f"Card: River Pilot One ({card_id[:8]})"
+    )
     assert store.get_card(card_id)["name"] == stored_name
 
 

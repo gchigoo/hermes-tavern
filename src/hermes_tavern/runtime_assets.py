@@ -319,7 +319,10 @@ def card_inspect(runtime: Any, command: RPCommand) -> str:
         return _card_not_found(card_ref)
     data = json.loads(card.get("data_json") or "{}")
     tags = data.get("tags") or []
-    lines = [f"Card: {card['name']} ({card['id'][:8]})"]
+    stored_name = card["name"]
+    display_name = mobile_preview(stored_name, len(stored_name))
+    hint_ref = stored_name if display_name == stored_name else card["id"]
+    lines = [f"Card: {display_name} ({card['id'][:8]})"]
     tag_text = mobile_preview(", ".join(str(tag) for tag in tags), 10**6) or "none"
     lines.append(f"tags: {tag_text}")
     for key in ("description", "personality", "scenario"):
@@ -343,8 +346,8 @@ def card_inspect(runtime: Any, command: RPCommand) -> str:
         lines.append(f"lore inspect: /rp lore inspect {lorebook_id[:8]}")
     else:
         lines.append("embedded lorebook: none")
-    lines.append(f"start: /rp start {card['name']}")
-    lines.append(f"bind active: /rp card use {card['name']}")
+    lines.append(f"start: /rp start {hint_ref}")
+    lines.append(f"bind active: /rp card use {hint_ref}")
     return "\n".join(lines)
 
 

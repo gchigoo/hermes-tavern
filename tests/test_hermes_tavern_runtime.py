@@ -2495,6 +2495,58 @@ async def test_runtime_card_import_success(tmp_path):
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
+    ("name", "display_name", "use_id"),
+    [
+        ("Alice North Star", "Alice North Star", False),
+        ("Alice\r\n\tNorth  " + "S" * 170, "Alice North " + "S" * 170, True),
+        ("", "", False),
+    ],
+    ids=["normal", "multiline", "legacy-empty"],
+)
+async def test_runtime_card_inspect_folds_card_name(tmp_path, name, display_name, use_id):
+    store = TavernStore(tmp_path / "tavern.sqlite3")
+    runtime = TavernRuntime(store)
+    raw = {"name": name, "first_mes": "Hello there."}
+    card_id = store.save_card(
+        CharacterCard(
+            id="cbe55856-bb75-4b5e-afba-f7934fe95218",
+            name=name,
+            first_mes=raw["first_mes"],
+            raw=raw,
+        )
+    )
+    command = parse_rp_command(f"/rp card inspect {card_id}")
+    assert command is not None
+
+    response = await runtime.handle_command(command, Event())
+
+    lines = response.splitlines()
+    assert lines[:2] == [f"Card: {display_name} ({card_id[:8]})", "tags: none"]
+    hint_ref = card_id if use_id else name
+    assert lines[-2:] == [
+        f"start: /rp start {hint_ref}",
+        f"bind active: /rp card use {hint_ref}",
+    ]
+    saved = store.get_card(card_id)
+    assert saved is not None
+    assert saved["name"] == name
+    assert _json.loads(saved["data_json"])["raw"] == raw
+
+    if name:
+        start = parse_rp_command(lines[-2].removeprefix("start: "))
+        bind = parse_rp_command(lines[-1].removeprefix("bind active: "))
+        assert start is not None and bind is not None
+        started = await runtime.handle_command(start, Event())
+        bound = await runtime.handle_command(bind, Event())
+        assert started.startswith("Started Hermes Tavern session with ")
+        assert bound.startswith(f"Hermes Tavern card bound: {name} ({card_id[:8]})")
+        session = store.get_active_session("telegram:chat:chat-1:thread:main:user:user-1")
+        assert session is not None
+        assert session["card_id"] == card_id
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
     ("name", "display_name"),
     [
         ("Alice", "Alice"),
