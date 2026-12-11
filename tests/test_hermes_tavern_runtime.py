@@ -2495,6 +2495,42 @@ async def test_runtime_card_import_success(tmp_path):
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
+    ("name", "display_name"),
+    [
+        ("Alice", "Alice"),
+        ("Alice\r\n\tNorth  Star", "Alice North Star"),
+        ("Alice\n" + "N" * 170, "Alice " + "N" * 170),
+    ],
+)
+async def test_runtime_card_import_folds_card_name(tmp_path, name, display_name):
+    card = _v3_card_with_embedded_book(name)
+    card_file = tmp_path / "card.json"
+    card_file.write_text(_json.dumps(card), encoding="utf-8")
+    store = TavernStore(tmp_path / "tavern.sqlite3")
+    runtime = TavernRuntime(store)
+
+    response = await runtime.handle_command(
+        RPCommand("card", ["import", str(card_file)], f"/rp card import {card_file}"),
+        Event(),
+    )
+
+    lines = response.splitlines()
+    assert lines[0] == f"Imported card: {display_name}"
+    card_id = lines[1].removeprefix("id: ")
+    saved = TavernStore(tmp_path / "tavern.sqlite3").get_card(card_id)
+    assert saved is not None
+    assert saved["name"] == name
+    assert _json.loads(saved["data_json"])["raw"] == card
+    assert lines[-3:] == [
+        f"inspect: /rp card inspect {card_id[:8]}",
+        f"use: /rp card use {card_id[:8]}",
+        f"start: /rp start {card_id[:8]}",
+    ]
+    assert len(store.list_lorebooks()) == 1
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
     ("book_name", "display_name"),
     [
         ("Alice World", "Alice World"),

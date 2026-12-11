@@ -231,7 +231,7 @@ def card_import(runtime: Any, command: RPCommand, event: Any) -> str:
     runtime.store.set_last_card(card_id)
     short_id = card_id[:8]
     lines = [
-        f"Imported card: {card.name}",
+        f"Imported card: {mobile_preview(card.name, len(card.name))}",
         f"id: {card_id}",
     ]
     embedded_lorebook = import_embedded_lorebook_from_card(card)
