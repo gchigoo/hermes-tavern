@@ -2785,6 +2785,53 @@ async def test_runtime_export_markdown_with_messages_and_metadata(tmp_path, monk
 
 
 @pytest.mark.asyncio
+async def test_runtime_export_folds_markdown_metadata_only(tmp_path, monkeypatch):
+    from pathlib import Path
+
+    monkeypatch.setenv("HERMES_HOME", str(tmp_path / "hermes home"))
+    store = TavernStore(tmp_path / "tavern.sqlite3")
+    store.migrate()
+    card_name = "Alice\n\t of Dalian"
+    title = "Chapter\n\t One"
+    preset_name = "Quiet\r\n Voice"
+    lorebook_name = "Old\t Harbor " + "海" * 130
+    body = "First line\n\n  Second line"
+    card_id = store.save_card(parse_character_card({"name": card_name, "first_mes": "Hello"}))
+    preset_id = store.save_preset(import_raw_preset_text("Instructions", name=preset_name))
+    lorebook_id = store.save_lorebook(import_st_lorebook_json({"name": lorebook_name, "entries": {}}))
+    runtime = TavernRuntime(store)
+    await runtime.handle_command(RPCommand("start", [card_id], "/rp start"), Event())
+    session_key = "telegram:chat:chat-1:thread:main:user:user-1"
+    session_id = store.get_active_session(session_key)["id"]
+    assert store.rename_session(session_id, title)
+    assert store.set_session_preset(session_key, preset_id)
+    assert store.set_session_lorebook(session_key, lorebook_id)
+    store.append_message(session_id, "user", body)
+
+    async def export_path(format_name):
+        receipt = await runtime.handle_command(RPCommand("export", [format_name], "/rp export"), Event())
+        return Path(receipt.split("file: ", 1)[1].splitlines()[0])
+
+    markdown_file = await export_path("markdown")
+    lines = markdown_file.read_text(encoding="utf-8").splitlines()
+    assert "# Hermes Tavern Session: Alice of Dalian" in lines
+    assert "- **Session**: Chapter One" in lines
+    assert "- **Card**: Alice of Dalian" in lines
+    assert "- **Preset**: Quiet Voice" in lines
+    assert "- **Lorebook**: Old Harbor " + "海" * 130 in lines
+    assert markdown_file.name.startswith("tavern-Chapter___One-")
+    assert body in markdown_file.read_text(encoding="utf-8")
+
+    json_file = await export_path("st-json")
+    exported = _json.loads(json_file.read_text(encoding="utf-8"))
+    assert exported["session_title"] == store.get_active_session(session_key)["title"] == title
+    assert exported["card_name"] == store.get_card(card_id)["name"] == card_name
+    assert exported["preset_name"] == store.get_preset(preset_id)["name"] == preset_name
+    assert exported["lorebook_name"] == store.get_lorebook(lorebook_id)["name"] == lorebook_name
+    assert exported["messages"][-1]["content"] == body
+
+
+@pytest.mark.asyncio
 async def test_runtime_export_st_json_with_card_and_swipes(tmp_path, monkeypatch):
     monkeypatch.setenv("HERMES_HOME", str(tmp_path / "hermes home"))
     store = TavernStore(tmp_path / "tavern.sqlite3")

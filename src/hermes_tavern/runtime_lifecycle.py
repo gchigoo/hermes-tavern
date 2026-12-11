@@ -103,14 +103,18 @@ def export(runtime: Any, command: RPCommand, event: Any) -> str:
     safe_title = "".join(c if c.isalnum() or c in "._- " else "_" for c in session_title[:40]).strip().replace(" ", "_")
     if fmt == "markdown":
         out = export_dir / f"tavern-{safe_title}-{ts}.md"
+        display_session_title = mobile_preview(session_title, len(session_title))
+        display_card_name = mobile_preview(card_name, len(card_name))
+        display_preset_name = mobile_preview(preset_name, len(preset_name))
+        display_lorebook_name = mobile_preview(lorebook_name, len(lorebook_name))
         lines = [
-            f"# Hermes Tavern Session: {card_name}",
+            f"# Hermes Tavern Session: {display_card_name}",
             f"",
-            f"- **Session**: {session_title}",
-            f"- **Card**: {card_name}",
+            f"- **Session**: {display_session_title}",
+            f"- **Card**: {display_card_name}",
             f"- **Content mode**: {content_mode}",
-            f"- **Preset**: {preset_name}",
-            f"- **Lorebook**: {lorebook_name}",
+            f"- **Preset**: {display_preset_name}",
+            f"- **Lorebook**: {display_lorebook_name}",
             f"- **Messages**: {len(messages)}",
             f"- **Exported**: {datetime.datetime.utcnow().isoformat()}",
             f"",
