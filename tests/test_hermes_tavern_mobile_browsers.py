@@ -12,7 +12,7 @@ from plugins.hermes_tavern.db import TavernStore
 from plugins.hermes_tavern.importers.cards import parse_character_card
 from plugins.hermes_tavern.importers.lorebooks import ImportedLorebook, import_st_lorebook_json
 from plugins.hermes_tavern.importers.personas import ImportedPersona
-from plugins.hermes_tavern.importers.presets import import_st_preset_json
+from plugins.hermes_tavern.importers.presets import ImportedPreset, import_st_preset_json
 from plugins.hermes_tavern.runtime import TavernRuntime
 
 
@@ -451,6 +451,54 @@ def test_assets_command_summarizes_cards_presets_lorebooks_and_active_bindings(t
     assert "/rp cards" in response
     assert "/rp preset list" in response
     assert "/rp lore list" in response
+
+
+@pytest.mark.parametrize(
+    ("raw_name", "display_name"),
+    [
+        pytest.param(" Writer\r\n\tNorth  Wing ", "Writer North Wing", id="legacy-multiline"),
+        pytest.param("Writer " + "W" * 170, "Writer " + "W" * 170, id="long-single-line"),
+        pytest.param(" \r\n\t ", None, id="whitespace-only"),
+    ],
+)
+def test_assets_active_preset_name_is_single_line(tmp_path, raw_name, display_name):
+    store = TavernStore(tmp_path / "tavern.sqlite3")
+    store.save_card(parse_character_card({"name": "Alice"}))
+    preset_id = store.save_preset(ImportedPreset(name=raw_name, source="test", raw={}, modules=()))
+    runtime = TavernRuntime(store)
+    event = Event()
+    runtime.handle_command_sync(RPCommand("start", ["Alice"], "/rp start Alice"), event)
+    runtime.handle_command_sync(RPCommand("preset", ["use", preset_id], "/rp preset use"), event)
+
+    response = runtime.handle_command_sync(RPCommand("assets", [], "/rp assets"), event)
+
+    assert response.splitlines() == [
+        "Hermes Tavern assets",
+        "cards: 1",
+        "presets: 1",
+        "lorebooks: 0",
+        "active card: Alice",
+        f"active preset: {display_name or preset_id}",
+        "active lorebook: none",
+        "next: /rp cards | /rp preset list | /rp lore list",
+    ]
+    assert store.get_preset(preset_id)["name"] == raw_name
+    session = store.get_active_session("telegram:chat:chat-1:thread:main:user:user-1")
+    assert session["preset_id"] == preset_id
+
+
+def test_assets_active_preset_name_is_single_line_for_missing_or_unbound_preset(tmp_path):
+    store = TavernStore(tmp_path / "tavern.sqlite3")
+    store.save_card(parse_character_card({"name": "Alice"}))
+    runtime = TavernRuntime(store)
+    event = Event()
+    command = RPCommand("assets", [], "/rp assets")
+    runtime.handle_command_sync(RPCommand("start", ["Alice"], "/rp start Alice"), event)
+
+    assert "active preset: none" in runtime.handle_command_sync(command, event).splitlines()
+    scope = "telegram:chat:chat-1:thread:main:user:user-1"
+    assert store.set_session_preset(scope, "missing-preset")
+    assert "active preset: missing-preset" in runtime.handle_command_sync(command, event).splitlines()
 
 
 @pytest.mark.parametrize(

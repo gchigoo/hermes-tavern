@@ -36,10 +36,12 @@ def assets(runtime: Any, event: Any) -> str:
         raw_card_name = str(session.get("card_name") or "")
         card_name = mobile_preview(raw_card_name, max(len(raw_card_name), 1)) or "unknown card"
         lines.append(f"active card: {card_name}")
+        preset_id = session.get("preset_id")
         preset_name = "none"
-        if session.get("preset_id"):
-            preset = runtime.store.get_preset(session["preset_id"])
-            preset_name = (preset or {}).get("name", session["preset_id"])
+        if preset_id:
+            preset = runtime.store.get_preset(preset_id)
+            raw_preset_name = str((preset or {}).get("name") or "")
+            preset_name = mobile_preview(raw_preset_name, len(raw_preset_name)) or preset_id
         lorebook_name = "none"
         if session.get("lorebook_id"):
             lorebook = runtime.store.get_lorebook(session["lorebook_id"])
