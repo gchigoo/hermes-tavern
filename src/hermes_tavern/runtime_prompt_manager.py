@@ -45,6 +45,12 @@ def _active_preset(runtime: Any, event: Any) -> tuple[str, dict[str, Any] | None
     return session_key, session, preset
 
 
+def _display_name(value: Any, *, fallback: str) -> str:
+    """Fold whitespace for single-line receipts without truncating long names."""
+    raw = str(value or "")
+    return mobile_preview(raw, len(raw)) or fallback
+
+
 def _module_risk(module: dict[str, Any]) -> tuple[str, list[str]]:
     return module_risk_details(module)
 
@@ -70,8 +76,7 @@ def prompt_list(runtime: Any, event: Any) -> str:
         return "No active Hermes Tavern session."
     if preset is None:
         return "No preset is bound to this session. Use /rp preset use <preset> first."
-    raw_preset_name = str(preset.get("name") or "")
-    preset_name = mobile_preview(raw_preset_name, len(raw_preset_name)) or preset["id"]
+    preset_name = _display_name(preset.get("name"), fallback=preset["id"])
     modules = runtime.store.list_prompt_modules(preset["id"])
     if not modules:
         return f"Active preset has no prompt modules: {preset_name}"
@@ -91,8 +96,7 @@ def prompt_list(runtime: Any, event: Any) -> str:
         position = module.get("position")
         if isinstance(position, str):
             position = " ".join(position.split())
-        raw_name = str(module.get("name") or "")
-        module_name = mobile_preview(raw_name, len(raw_name)) or "untitled"
+        module_name = _display_name(module.get("name"), fallback="untitled")
         lines.append(
             f"- {module_name} [{status}, {risk}, {position}, "
             f"{module.get('role')}] {preview}"
@@ -108,10 +112,8 @@ def prompt_inspect(runtime: Any, command: RPCommand, event: Any) -> str:
         return message
     assert module is not None
     assert preset is not None
-    raw_name = str(module.get("name") or "")
-    module_name = mobile_preview(raw_name, len(raw_name)) or "untitled"
-    raw_preset_name = str(preset.get("name") or "")
-    preset_name = mobile_preview(raw_preset_name, len(raw_preset_name)) or preset["id"]
+    module_name = _display_name(module.get("name"), fallback="untitled")
+    preset_name = _display_name(preset.get("name"), fallback=preset["id"])
     risk, reasons = _module_risk(module)
     lines = [
         f"Prompt module: {module_name} ({module['id'][:8]})",
@@ -133,18 +135,21 @@ def prompt_set_enabled(runtime: Any, command: RPCommand, event: Any, *, enabled:
     if message:
         return message.replace("inspect", "enable" if enabled else "disable")
     assert module is not None
+    assert preset is not None
+    module_name = _display_name(module.get("name"), fallback="untitled")
     risk, reasons = _module_risk(module)
     if enabled and risk not in USABLE_MODULE_RISKS:
         runtime.store.set_prompt_module_enabled(module["id"], False)
         detail = f" ({', '.join(reasons)})" if reasons else ""
         return (
-            f"Prompt module remains disabled: {module['name']} is classified as {risk}{detail}. "
+            f"Prompt module remains disabled: {module_name} is classified as {risk}{detail}. "
             "Edit or re-import a safer preset module instead."
         )
+    preset_name = _display_name(preset.get("name"), fallback=preset["id"])
     runtime.store.set_prompt_module_enabled(module["id"], enabled)
     return (
         f"Hermes Tavern prompt module {'enabled' if enabled else 'disabled'}: "
-        f"{module['name']} ({preset['name']})"
+        f"{module_name} ({preset_name})"
     )
 
 
