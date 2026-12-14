@@ -107,10 +107,15 @@ def prompt_inspect(runtime: Any, command: RPCommand, event: Any) -> str:
     if message:
         return message
     assert module is not None
+    assert preset is not None
+    raw_name = str(module.get("name") or "")
+    module_name = mobile_preview(raw_name, len(raw_name)) or "untitled"
+    raw_preset_name = str(preset.get("name") or "")
+    preset_name = mobile_preview(raw_preset_name, len(raw_preset_name)) or preset["id"]
     risk, reasons = _module_risk(module)
     lines = [
-        f"Prompt module: {module['name']} ({module['id'][:8]})",
-        f"preset: {preset['name']}",
+        f"Prompt module: {module_name} ({module['id'][:8]})",
+        f"preset: {preset_name}",
         f"status: {'enabled' if module.get('enabled') else 'disabled'}",
         f"risk: {risk}",
         f"role: {module.get('role')}",
