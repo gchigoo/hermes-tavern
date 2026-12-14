@@ -70,12 +70,14 @@ def prompt_list(runtime: Any, event: Any) -> str:
         return "No active Hermes Tavern session."
     if preset is None:
         return "No preset is bound to this session. Use /rp preset use <preset> first."
+    raw_preset_name = str(preset.get("name") or "")
+    preset_name = mobile_preview(raw_preset_name, len(raw_preset_name)) or preset["id"]
     modules = runtime.store.list_prompt_modules(preset["id"])
     if not modules:
-        return f"Active preset has no prompt modules: {preset['name']}"
+        return f"Active preset has no prompt modules: {preset_name}"
     counts = module_risk_counts_db(modules)
     lines = [
-        f"Hermes Tavern prompt modules for {preset['name']} ({len(modules)}):",
+        f"Hermes Tavern prompt modules for {preset_name} ({len(modules)}):",
         (
             "counts: "
             f"safe={counts['safe']}, adult_fiction={counts['adult_fiction']}, "
