@@ -203,7 +203,9 @@ def preset_inspect(runtime: Any, command: RPCommand) -> str:
         preview = mobile_preview(module["content"], 60)
         # Display folds internal whitespace. The stored position is not rewritten.
         position = mobile_preview(str(module.get("position") or ""), 10**6) or "before_char"
-        lines.append(f"  - {module['name']}: {risk} ({status}) — {preview} | position={position}")
+        raw_module_name = str(module.get("name") or "")
+        module_name = mobile_preview(raw_module_name, len(raw_module_name)) or "untitled"
+        lines.append(f"  - {module_name}: {risk} ({status}) — {preview} | position={position}")
     hidden_modules = len(modules) - 5
     if hidden_modules > 0:
         lines.append(f"more modules: +{hidden_modules}")
