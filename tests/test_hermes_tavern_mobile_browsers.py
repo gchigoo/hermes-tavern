@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+from pathlib import Path
 import sqlite3
 
 import pytest
@@ -14,6 +15,7 @@ from plugins.hermes_tavern.importers.lorebooks import ImportedLorebook, import_s
 from plugins.hermes_tavern.importers.personas import ImportedPersona
 from plugins.hermes_tavern.importers.presets import ImportedPreset, import_st_preset_json
 from plugins.hermes_tavern.runtime import TavernRuntime
+from plugins.hermes_tavern.runtime_utils import mobile_preview
 
 
 class Source:
@@ -667,6 +669,141 @@ def test_preset_import_receipt_folds_name(tmp_path, raw_name, display_name):
         f"inspect: /rp preset inspect {preset_id}",
     ]
     assert store.get_preset(preset_id)["name"] == raw_name
+
+
+def test_preset_list_receipt_folds_names(tmp_path, monkeypatch):
+    """`/rp preset list` folds preset names onto single lines without altering stored or exported names."""
+    monkeypatch.setenv("HERMES_HOME", str(tmp_path / "hermes-home"))
+    store = TavernStore(tmp_path / "tavern.sqlite3")
+    runtime = TavernRuntime(store)
+
+    assert (
+        runtime.handle_command_sync(RPCommand("preset", ["list"], "/rp preset list"), Event())
+        == "No Hermes Tavern presets imported."
+    )
+
+    first_name = "North\r\n\tWing  Sample"
+    second_name = "Harbor"
+    first_file = tmp_path / "north-wing.json"
+    second_file = tmp_path / "harbor.json"
+    first_file.write_text(
+        json.dumps(
+            {
+                "name": first_name,
+                "prompts": [
+                    {"name": "style", "content": "Write plainly.", "enabled": True},
+                    {"name": "pacing", "content": "Keep pacing steady.", "enabled": False},
+                ],
+            }
+        ),
+        encoding="utf-8",
+    )
+    second_file.write_text(
+        json.dumps(
+            {
+                "name": second_name,
+                "prompts": [{"name": "tone", "content": "Calm harbor tone.", "enabled": True}],
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    import_first = runtime.handle_command_sync(
+        RPCommand("preset", ["import", str(first_file)], f"/rp preset import {first_file}"),
+        Event(),
+    )
+    import_second = runtime.handle_command_sync(
+        RPCommand("preset", ["import", str(second_file)], f"/rp preset import {second_file}"),
+        Event(),
+    )
+    first_id = import_first.splitlines()[1].removeprefix("id: ")
+    second_id = import_second.splitlines()[1].removeprefix("id: ")
+
+    listed = runtime.handle_command_sync(
+        RPCommand("preset", ["list"], "/rp preset list"),
+        Event(),
+    )
+
+    lines = listed.splitlines()
+    assert len(lines) == 3
+    assert lines[0] == "Hermes Tavern presets:"
+
+    stored_presets = store.list_presets()
+    assert [row["id"] for row in stored_presets] == [second_id, first_id]
+    expected_by_id = {
+        first_id: (
+            f"  North Wing Sample ({first_id}) "
+            f"source: {mobile_preview(str(first_file), 48)}: 2 modules, 1 enabled"
+        ),
+        second_id: (
+            f"  Harbor ({second_id}) "
+            f"source: {mobile_preview(str(second_file), 48)}: 1 modules, 1 enabled"
+        ),
+    }
+    assert lines[1:] == [expected_by_id[row["id"]] for row in stored_presets]
+
+    assert store.get_preset(first_id)["name"] == first_name
+    assert store.get_preset(second_id)["name"] == second_name
+
+    inspected = runtime.handle_command_sync(
+        RPCommand("preset", ["inspect", first_id], f"/rp preset inspect {first_id}"),
+        Event(),
+    )
+    assert inspected.startswith(f"Preset: {first_name} ({first_id[:8]})")
+
+    exported = runtime.handle_command_sync(
+        RPCommand("preset", ["export", first_id], f"/rp preset export {first_id}"),
+        Event(),
+    )
+    export_path = exported.split("file: ", 1)[1].splitlines()[0].strip()
+    exported_payload = json.loads(Path(export_path).read_text(encoding="utf-8"))
+    assert exported_payload["name"] == first_name
+
+
+def test_preset_list_receipt_folds_names_whitespace_and_long(tmp_path):
+    """Whitespace-only names fall back to the preset ID, and long ordinary names are not truncated."""
+    store = TavernStore(tmp_path / "tavern.sqlite3")
+    runtime = TavernRuntime(store)
+    long_name = "Harbor-" + ("A" * 140)
+    whitespace_file = tmp_path / "blank.json"
+    long_file = tmp_path / "long.json"
+    whitespace_file.write_text(
+        json.dumps({"name": " \r\n\t ", "prompts": [{"name": "m1", "content": "Hello."}]}),
+        encoding="utf-8",
+    )
+    long_file.write_text(
+        json.dumps({"name": long_name, "prompts": [{"name": "m2", "content": "World."}]}),
+        encoding="utf-8",
+    )
+
+    ws_id = (
+        runtime.handle_command_sync(
+            RPCommand("preset", ["import", str(whitespace_file)], f"/rp preset import {whitespace_file}"),
+            Event(),
+        )
+        .splitlines()[1]
+        .removeprefix("id: ")
+    )
+    long_id = (
+        runtime.handle_command_sync(
+            RPCommand("preset", ["import", str(long_file)], f"/rp preset import {long_file}"),
+            Event(),
+        )
+        .splitlines()[1]
+        .removeprefix("id: ")
+    )
+
+    listed = runtime.handle_command_sync(RPCommand("preset", ["list"], "/rp preset list"), Event())
+    lines = listed.splitlines()
+    assert len(lines) == 3
+    assert lines[1] == (
+        f"  {long_name} ({long_id}) source: {mobile_preview(str(long_file), 48)}: 1 modules, 1 enabled"
+    )
+    assert lines[2] == (
+        f"  {ws_id} ({ws_id}) source: {mobile_preview(str(whitespace_file), 48)}: 1 modules, 1 enabled"
+    )
+    assert store.get_preset(ws_id)["name"] == " \r\n\t "
+    assert store.get_preset(long_id)["name"] == long_name
 
 
 def test_preset_inspect_shows_aggregate_risk_counts(tmp_path):
