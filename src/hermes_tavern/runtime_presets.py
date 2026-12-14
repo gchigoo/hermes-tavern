@@ -216,8 +216,11 @@ def preset_use(runtime: Any, command: RPCommand, event: Any) -> str:
         return "Could not bind preset to active session."
     modules = runtime.store.list_prompt_modules(preset["id"])
     usable = usable_module_counts(modules, session.get("content_mode") or "safe")
+    # 绑定回执只折叠展示名；空白名回退完整 id，存储原名不变。
+    raw_name = preset.get("name") or ""
+    display_name = mobile_preview(raw_name, len(raw_name)) or preset["id"]
     return (
-        f"Hermes Tavern preset bound: {preset['name']} ({preset['id']})\n"
+        f"Hermes Tavern preset bound: {display_name} ({preset['id']})\n"
         f"active safe modules: {usable.get('safe', 0)}\n"
         f"active adult-fiction modules: {usable.get('adult_fiction', 0)}\n"
         f"disabled risky modules: {usable.get('disabled_risky', 0)}"
