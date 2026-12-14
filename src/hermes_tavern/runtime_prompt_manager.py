@@ -89,8 +89,10 @@ def prompt_list(runtime: Any, event: Any) -> str:
         position = module.get("position")
         if isinstance(position, str):
             position = " ".join(position.split())
+        raw_name = str(module.get("name") or "")
+        module_name = mobile_preview(raw_name, len(raw_name)) or "untitled"
         lines.append(
-            f"- {module['name']} [{status}, {risk}, {position}, "
+            f"- {module_name} [{status}, {risk}, {position}, "
             f"{module.get('role')}] {preview}"
         )
     lines.append("inspect: /rp prompt inspect <module>")
