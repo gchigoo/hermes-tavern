@@ -179,8 +179,18 @@ def preset_inspect(runtime: Any, command: RPCommand) -> str:
         for row in runtime.store.list_prompt_modules(preset["id"])
     ]
     counts = module_risk_counts_db(modules)
+    raw_name = preset.get("name") or ""
+    folded = mobile_preview(raw_name, len(raw_name))
+    display_name = folded or preset["id"]
+    # 仅当原始名称非空、未被折叠改写且按现有查找规则仍指向当前预设时才在绑定提示中复用原名。
+    resolved = runtime.store.get_preset(raw_name) if raw_name and folded == raw_name else None
+    hint_ref = (
+        raw_name
+        if resolved is not None and resolved["id"] == preset["id"]
+        else preset["id"]
+    )
     lines = [
-        f"Preset: {preset['name']} ({preset['id'][:8]})",
+        f"Preset: {display_name} ({preset['id'][:8]})",
         # 仅压缩 inspect 输出：换行压成单行，超过 96 截断，空或缺失来源显示为空。
         f"source: {mobile_preview(preset.get('source') or '', 96)}",
         f"modules: {len(modules)} total",
@@ -197,7 +207,7 @@ def preset_inspect(runtime: Any, command: RPCommand) -> str:
     hidden_modules = len(modules) - 5
     if hidden_modules > 0:
         lines.append(f"more modules: +{hidden_modules}")
-    lines.append(f"use: /rp preset use {preset['name']}")
+    lines.append(f"use: /rp preset use {hint_ref}")
     return "\n".join(lines)
 
 
