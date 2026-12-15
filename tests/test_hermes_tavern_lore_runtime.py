@@ -121,11 +121,20 @@ async def test_lore_runtime_test_folds_match_titles(tmp_path):
         (" \n\t ", "untitled"),
     ],
 )
-async def test_lore_debug_folds_lorebook_name(tmp_path, name, display_name):
+@pytest.mark.parametrize(
+    ("entry_title", "display_title"),
+    [
+        ("Moon", "Moon"),
+        ("Pond\r\n\tTrail\u2028North", "Pond Trail North"),
+        ("Moon " + "Orbit " * 22 + "Watch", "Moon " + "Orbit " * 22 + "Watch"),
+        (" \n\t\u2028 ", "untitled"),
+    ],
+)
+async def test_lore_debug_folds_lorebook_name(tmp_path, name, display_name, entry_title, display_title):
     store = TavernStore(tmp_path / "tavern.sqlite3")
     session_key = "telegram:chat:chat-1:thread:main:user:user-1"
     store.start_session(session_key)
-    entry = ImportedLorebookEntry(id="moon", title="Moon", content="Content", keys=("moon",))
+    entry = ImportedLorebookEntry(id="moon", title=entry_title, content="Content", keys=("moon",))
     lorebook_id = store.save_lorebook(
         ImportedLorebook(name=name, source="test", raw={"name": name}, entries=(entry,), id="atlas")
     )
@@ -134,12 +143,17 @@ async def test_lore_debug_folds_lorebook_name(tmp_path, name, display_name):
 
     response = await runtime.handle_command(RPCommand("lore", ["debug"], "/rp lore debug"), Event())
 
-    header, count, detail = response.splitlines()
+    lines = response.splitlines()
+    assert len(lines) == 3
+    header, count, detail = lines
     assert header == f"Lorebook: {display_name} ({lorebook_id})"
     assert count == "entries: 1"
-    assert detail.startswith("  - Moon: enabled, keys=['moon']")
+    assert detail == f"  - {display_title}: enabled, keys=['moon'], order=0, position=before_char"
     assert store.get_lorebook(lorebook_id)["name"] == name
     assert store.get_active_session(session_key)["lorebook_id"] == lorebook_id
+    stored_entries = store.list_lorebook_entries(lorebook_id)
+    assert len(stored_entries) == 1
+    assert stored_entries[0]["title"] == entry_title
 
 
 @pytest.mark.asyncio
