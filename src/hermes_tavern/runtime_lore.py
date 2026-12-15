@@ -348,7 +348,8 @@ def lore_inspect(runtime: Any, command: RPCommand) -> str:
         content = entry.get("content")
         preview = mobile_preview(content if isinstance(content, str) else "", 72)
         order = _display_insertion_order(entry.get("insertion_order"))
-        position = display_lore_position(entry.get("position"))
+        raw_position = display_lore_position(entry.get("position"))
+        position = mobile_preview(raw_position, len(raw_position)) or "before_char"
         raw_title = str(entry.get("title") or "")
         title = mobile_preview(raw_title, len(raw_title)) or "untitled"
         lines.append(

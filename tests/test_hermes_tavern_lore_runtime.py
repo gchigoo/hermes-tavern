@@ -373,6 +373,80 @@ async def test_lore_runtime_inspect_and_debug_report_entry_position(tmp_path, st
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("stored_position", "expected_position"),
+    [
+        pytest.param("in_chat\r\n\tsecondary", "in_chat secondary", id="crlf-tab"),
+        pytest.param(
+            "  in_chat\r\n\t  \u2028  secondary   slot  ",
+            "in_chat secondary slot",
+            id="unicode-line-separator-and-spaces",
+        ),
+        pytest.param(
+            "after_char\r\n\t" + ("segment " * 20) + "\u2028end",
+            "after_char " + ("segment " * 20) + "end",
+            id="long-multiline-untruncated",
+        ),
+        pytest.param("", "before_char", id="empty"),
+        pytest.param(" \r\n\t\u2028 ", "before_char", id="whitespace-only"),
+        pytest.param("7", "7", id="numeric-string"),
+        pytest.param(None, "before_char", id="legacy-none"),
+        pytest.param(7, "before_char", id="legacy-int"),
+    ],
+)
+async def test_lore_inspect_folds_entry_position(tmp_path, monkeypatch, stored_position, expected_position):
+    store = TavernStore(tmp_path / "tavern.sqlite3")
+    lorebook_id = "atlas-pos-0123456789abcdef"
+    initial_position = stored_position if isinstance(stored_position, str) else "after_char"
+    store.save_lorebook(
+        ImportedLorebook(
+            name="Atlas",
+            source="atlas.json",
+            raw={"name": "Atlas"},
+            entries=(
+                ImportedLorebookEntry(
+                    id="moon",
+                    title="Moon",
+                    content="Content",
+                    keys=("moon",),
+                    position=initial_position,
+                ),
+            ),
+            id=lorebook_id,
+        )
+    )
+    original_list_entries = store.list_lorebook_entries
+    stored_before = original_list_entries(lorebook_id)
+    assert stored_before[0]["position"] == initial_position
+
+    if not isinstance(stored_position, str):
+        def list_with_legacy_position(book_id: str):
+            rows = [dict(row) for row in original_list_entries(book_id)]
+            for row in rows:
+                row["position"] = stored_position
+            return rows
+
+        monkeypatch.setattr(store, "list_lorebook_entries", list_with_legacy_position)
+
+    response = await TavernRuntime(store).handle_command(
+        RPCommand("lore", ["inspect", lorebook_id], f"/rp lore inspect {lorebook_id}"),
+        Event(),
+    )
+
+    short_id = lorebook_id[:8]
+    assert response.splitlines() == [
+        f"Lorebook: Atlas ({short_id})",
+        "source: atlas.json",
+        "entries: 1 total, 1 enabled, 0 constant, 0 regex",
+        "showing entries 1-1 of 1 (page 1/1)",
+        f"  - Moon [enabled]: keys=[moon] — Content | position={expected_position} | order=0",
+        f"use: /rp lore use {short_id}",
+        "test: /rp lore test <message>",
+    ]
+    assert original_list_entries(lorebook_id) == stored_before
+
+
+@pytest.mark.asyncio
 async def test_lore_runtime_test_reports_match_and_excluded_positions(tmp_path):
     store = TavernStore(tmp_path / "tavern.sqlite3")
     session_key = "telegram:chat:chat-1:thread:main:user:user-1"
