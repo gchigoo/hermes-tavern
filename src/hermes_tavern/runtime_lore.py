@@ -398,7 +398,9 @@ def lore_set_entry_enabled(runtime: Any, command: RPCommand, event: Any, *, enab
     if entry is None:
         return f"Lorebook entry not found in active lorebook: {entry_ref}"
     runtime.store.set_lorebook_entry_enabled(entry["id"], enabled)
-    return f"Hermes Tavern lore entry {'enabled' if enabled else 'disabled'}: {entry['title']}"
+    raw_title = str(entry.get("title") or "")
+    title = mobile_preview(raw_title, len(raw_title)) or "untitled"
+    return f"Hermes Tavern lore entry {'enabled' if enabled else 'disabled'}: {title}"
 
 
 def lore_test(runtime: Any, command: RPCommand, event: Any) -> str:

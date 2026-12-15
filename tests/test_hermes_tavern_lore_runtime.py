@@ -1360,34 +1360,94 @@ async def test_lore_modules_appear_in_debug_prompt(tmp_path, raw_title, expected
 
 
 @pytest.mark.asyncio
-async def test_lore_enable_disable_entry_affects_matching(tmp_path):
-    path = tmp_path / "atlas.json"
-    path.write_text(json.dumps({
-        "name": "Atlas",
-        "entries": [
-            {"comment": "Moon", "content": "The moon is cracked.", "keys": ["moon"]},
-            {"comment": "Sun", "content": "The sun is blue.", "keys": ["sun"], "disable": True},
-        ],
-    }), encoding="utf-8")
+@pytest.mark.parametrize(
+    ("moon_title", "expected_moon_title", "sun_title", "expected_sun_title"),
+    [
+        pytest.param("Moon", "Moon", "Sun", "Sun", id="ordinary"),
+        pytest.param(
+            "Moon\r\n\tTrail\u2028North",
+            "Moon Trail North",
+            "Sun\r\n\tBay\u2028South",
+            "Sun Bay South",
+            id="multiline",
+        ),
+        pytest.param(
+            "  \r\n\t\u2028 ",
+            "untitled",
+            " \n\t\u2028 ",
+            "untitled",
+            id="whitespace-only",
+        ),
+        pytest.param(
+            "Moon " + "Orbit " * 22 + "Watch",
+            "Moon " + "Orbit " * 22 + "Watch",
+            "Sun " + "Flare " * 22 + "Watch",
+            "Sun " + "Flare " * 22 + "Watch",
+            id="long",
+        ),
+    ],
+)
+async def test_lore_enable_disable_entry_affects_matching(
+    tmp_path, moon_title, expected_moon_title, sun_title, expected_sun_title
+):
     store = TavernStore(tmp_path / "tavern.sqlite3")
     store.start_session("telegram:chat:chat-1:thread:main:user:user-1")
+    lorebook_id = store.save_lorebook(
+        ImportedLorebook(
+            name="Atlas",
+            source="test",
+            raw={"name": "Atlas"},
+            entries=(
+                ImportedLorebookEntry(
+                    id="moon",
+                    title=moon_title,
+                    content="The moon is cracked.",
+                    keys=("moon",),
+                    enabled=True,
+                ),
+                ImportedLorebookEntry(
+                    id="sun",
+                    title=sun_title,
+                    content="The sun is blue.",
+                    keys=("sun",),
+                    enabled=False,
+                ),
+            ),
+            id="atlas",
+        )
+    )
     runtime = TavernRuntime(store)
 
-    await runtime.handle_command(RPCommand("lore", ["import", str(path)], "/rp lore import"), Event())
     await runtime.handle_command(RPCommand("lore", ["use", "Atlas"], "/rp lore use Atlas"), Event())
 
+    stored_entries = {row["id"]: row for row in store.list_lorebook_entries(lorebook_id)}
+    moon_id = f"{lorebook_id}:moon"
+    sun_id = f"{lorebook_id}:sun"
+    moon_ref = "Moon" if moon_title == "Moon" else stored_entries[moon_id]["id"]
+    sun_ref = "Sun" if sun_title == "Sun" else stored_entries[sun_id]["id"]
+
     before = await runtime.handle_command(RPCommand("lore", ["test", "moon", "sun"], "/rp lore test moon sun"), Event())
-    disabled = await runtime.handle_command(RPCommand("lore", ["disable", "Moon"], "/rp lore disable Moon"), Event())
+    disabled = await runtime.handle_command(
+        RPCommand("lore", ["disable", moon_ref], f"/rp lore disable {moon_ref}"), Event()
+    )
     after_disable = await runtime.handle_command(RPCommand("lore", ["test", "moon", "sun"], "/rp lore test moon sun"), Event())
-    enabled = await runtime.handle_command(RPCommand("lore", ["enable", "Sun"], "/rp lore enable Sun"), Event())
+    enabled = await runtime.handle_command(
+        RPCommand("lore", ["enable", sun_ref], f"/rp lore enable {sun_ref}"), Event()
+    )
     after_enable = await runtime.handle_command(RPCommand("lore", ["test", "moon", "sun"], "/rp lore test moon sun"), Event())
 
-    assert "+ Moon: key match: moon" in before
-    assert "+ Sun: key match: sun" not in before
-    assert "lore entry disabled: Moon" in disabled
-    assert "+ Moon: key match: moon" not in after_disable
-    assert "lore entry enabled: Sun" in enabled
-    assert "+ Sun: key match: sun" in after_enable
+    assert f"+ {expected_moon_title}: key match: moon" in before
+    assert f"+ {expected_sun_title}: key match: sun" not in before
+    assert disabled.splitlines() == [f"Hermes Tavern lore entry disabled: {expected_moon_title}"]
+    assert "\t" not in disabled
+    assert f"+ {expected_moon_title}: key match: moon" not in after_disable
+    assert enabled.splitlines() == [f"Hermes Tavern lore entry enabled: {expected_sun_title}"]
+    assert "\t" not in enabled
+    assert f"+ {expected_sun_title}: key match: sun" in after_enable
+
+    stored_after = {row["id"]: row for row in store.list_lorebook_entries(lorebook_id)}
+    assert stored_after[moon_id]["title"] == moon_title
+    assert stored_after[sun_id]["title"] == sun_title
 
 
 @pytest.mark.asyncio
