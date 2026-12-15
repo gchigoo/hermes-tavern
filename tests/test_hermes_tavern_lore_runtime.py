@@ -1279,24 +1279,70 @@ async def test_lore_runtime_export_path_is_within_lorebook_exports_directory(mon
 
 
 @pytest.mark.asyncio
-async def test_lore_modules_appear_in_debug_prompt(tmp_path):
+@pytest.mark.parametrize(
+    ("raw_title", "expected_display_title"),
+    [
+        pytest.param("Moon", "Moon", id="ordinary"),
+        pytest.param("Moon\r\n\tNorth", "Moon North", id="multiline"),
+        pytest.param("\u2003Moon\u00a0\n\u2009North\tStar\u202f", "Moon North Star", id="unicode-whitespace"),
+        pytest.param("Moon " + "N" * 170, "Moon " + "N" * 170, id="long"),
+        pytest.param("  \r\n\t\u2003 ", "untitled", id="whitespace-only"),
+    ],
+)
+async def test_lore_modules_appear_in_debug_prompt(tmp_path, raw_title, expected_display_title):
     store = TavernStore(tmp_path / "tavern.sqlite3")
     store.save_card(parse_character_card({"name": "Alice", "description": "Scholar"}))
-    lorebook_id = store.save_lorebook(import_st_lorebook_json({
-        "name": "Atlas",
-        "entries": [{"comment": "Moon", "content": "The moon is cracked.", "keys": ["moon"]}],
-    }))
+    lorebook_id = store.save_lorebook(
+        ImportedLorebook(
+            name="Atlas",
+            source="test",
+            raw={"name": "Atlas"},
+            entries=(
+                ImportedLorebookEntry(
+                    id="moon",
+                    title=raw_title,
+                    content="The moon is cracked.",
+                    keys=("moon",),
+                ),
+            ),
+        )
+    )
     runtime = TavernRuntime(store)
+    session_key = "telegram:chat:chat-1:thread:main:user:user-1"
     await runtime.handle_command(RPCommand("start", ["Alice"], "/rp start Alice"), Event())
-    store.set_session_lorebook("telegram:chat:chat-1:thread:main:user:user-1", lorebook_id)
-    active = store.get_active_session("telegram:chat:chat-1:thread:main:user:user-1")
+    store.set_session_lorebook(session_key, lorebook_id)
+    active = store.get_active_session(session_key)
     store.append_message(active["id"], "user", "Tell me about the moon")
 
     prompt = await runtime.handle_command(RPCommand("debug", ["prompt"], "/rp debug prompt"), Event())
+    context = await runtime.handle_command(RPCommand("debug", ["context"], "/rp debug context"), Event())
 
-    assert "lorebook:" in prompt
-    assert "lore:Moon" in prompt
-    assert "The moon is cracked" in prompt
+    expected_prompt_row = f"  [module 1] system/lore:{expected_display_title}: The moon is cracked."
+    expected_context_row = f"  [module 1] system/lore:{expected_display_title} tokens=5: The moon is cracked."
+
+    for report in (prompt, context):
+        assert "\r" not in report
+        assert "\t" not in report
+
+    prompt_lines = prompt.splitlines()
+    context_lines = context.splitlines()
+
+    assert f"lorebook: {lorebook_id}" in prompt_lines
+    assert "showing rows 1-6 of 6 (page 1/1)" in prompt_lines
+    assert "  [module 0] system/char_system: Scholar" in prompt_lines
+    assert expected_prompt_row in prompt_lines
+
+    assert "showing rows 1-6 of 6 (page 1/1)" in context_lines
+    assert "  [module 0] system/char_system tokens=1: Scholar" in context_lines
+    assert expected_context_row in context_lines
+
+    stored_entries = store.list_lorebook_entries(lorebook_id)
+    assert len(stored_entries) == 1
+    assert stored_entries[0]["title"] == raw_title
+    matched = match_lorebook_entries(stored_entries, "Tell me about the moon")
+    assert len(matched.matches) == 1
+    assert matched.matches[0].module is not None
+    assert matched.matches[0].module.name == f"lore:{raw_title}"
 
 
 @pytest.mark.asyncio

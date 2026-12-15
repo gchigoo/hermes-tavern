@@ -27,13 +27,14 @@ _ERROR = object()
 
 
 def _display_module_name(name: Any) -> str:
-    """Fold preset module name whitespace for single-line rows without truncation."""
+    """Fold preset and lore module name whitespace for single-line rows without truncation."""
     raw = str(name or "")
-    if not raw.startswith("preset:"):
-        return raw
-    suffix = raw.removeprefix("preset:")
-    folded = _mobile_preview(suffix, len(suffix)) or "untitled"
-    return f"preset:{folded}"
+    for prefix in ("preset:", "lore:"):
+        if raw.startswith(prefix):
+            suffix = raw.removeprefix(prefix)
+            folded = _mobile_preview(suffix, len(suffix)) or "untitled"
+            return f"{prefix}{folded}"
+    return raw
 
 
 def debug_prompt(runtime, command: RPCommand, event: Any) -> str:
