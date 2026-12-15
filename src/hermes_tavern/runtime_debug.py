@@ -81,7 +81,7 @@ def debug_prompt(runtime, command: RPCommand, event: Any) -> str:
     shown_rows = debug_rows[start:start + limit]
     lines = [
         "Hermes Tavern prompt debug",
-        f"card: {ctx.card_name}",
+        f"card: {_mobile_preview(ctx.card_name, len(ctx.card_name))}",
         f"content_mode: {session.get('content_mode') or 'safe'}",
         "macro_context: "
         f"char={macro_context.char_name}; "
@@ -196,7 +196,7 @@ def debug_context(runtime, command: RPCommand, event: Any) -> str:
 
     lines = [
         "Hermes Tavern context budget",
-        f"card: {ctx.card_name}",
+        f"card: {_mobile_preview(ctx.card_name, len(ctx.card_name))}",
         "renderer: chat",
         f"model: {model.provider}/{model.model_id}",
         f"context_window: {model_window}",

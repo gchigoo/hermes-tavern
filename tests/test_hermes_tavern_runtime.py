@@ -382,6 +382,64 @@ async def test_runtime_debug_prompt_reports_modules_and_tokens(tmp_path):
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("raw_name", "expected_display_name"),
+    [
+        pytest.param("Alice", "Alice", id="ordinary"),
+        pytest.param("Alice\r\n\tNorth\u2003 Star", "Alice North Star", id="multiline"),
+        pytest.param("\u2003Alice\u00a0\n\u2009North\tStar\u202f", "Alice North Star", id="unicode-whitespace"),
+        pytest.param("Alice " + "N" * 170, "Alice " + "N" * 170, id="long"),
+        pytest.param("", "", id="legacy-empty"),
+    ],
+)
+async def test_runtime_debug_prompt_and_context_fold_card_name(tmp_path, raw_name, expected_display_name):
+    store = TavernStore(tmp_path / "tavern.sqlite3")
+    store.migrate()
+    card_id = store.save_card(
+        CharacterCard(
+            id="cbe55856-bb75-4b5e-afba-f7934fe95218",
+            name=raw_name,
+            description="Scholar",
+            first_mes="Hello there.",
+        )
+    )
+    runtime = TavernRuntime(store)
+    await runtime.handle_command(RPCommand("start", [card_id], f"/rp start {card_id}"), Event())
+
+    prompt_response = await runtime.handle_command(
+        RPCommand("debug", ["prompt"], "/rp debug prompt"),
+        Event(),
+    )
+    context_response = await runtime.handle_command(
+        RPCommand("debug", ["context"], "/rp debug context"),
+        Event(),
+    )
+
+    assert "\r" not in prompt_response
+    assert "\r" not in context_response
+    assert prompt_response.splitlines()[:2] == [
+        "Hermes Tavern prompt debug",
+        f"card: {expected_display_name}",
+    ]
+    assert context_response.splitlines()[:2] == [
+        "Hermes Tavern context budget",
+        f"card: {expected_display_name}",
+    ]
+    assert "modules:" in prompt_response
+    assert "tokens:" in prompt_response
+    assert "modules:" in context_response
+    assert "estimated_tokens:" in context_response
+
+    stored_card = store.get_card(card_id)
+    assert stored_card is not None
+    assert stored_card["name"] == raw_name
+    active_session = store.get_active_session("telegram:chat:chat-1:thread:main:user:user-1")
+    assert active_session is not None
+    assert active_session["card_id"] == card_id
+    assert active_session["card_name"] == raw_name
+
+
+@pytest.mark.asyncio
 async def test_runtime_debug_prompt_paginates_mobile_rows(tmp_path):
     store = TavernStore(tmp_path / "tavern.sqlite3")
     store.migrate()
