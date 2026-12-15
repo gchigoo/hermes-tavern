@@ -253,8 +253,26 @@ def test_prompt_debug_folds_names_and_preserves_storage(
     before_binding = store.get_active_session(SESSION_KEY)["preset_id"]
 
     safe_debug = runtime.handle_command_sync(RPCommand("prompt", ["debug"], "/rp prompt debug"), Event())
+    safe_debug_prompt = runtime.handle_command_sync(
+        RPCommand("debug", ["prompt"], "/rp debug prompt"), Event()
+    )
+    safe_debug_context = runtime.handle_command_sync(
+        RPCommand("debug", ["context"], "/rp debug context"), Event()
+    )
     store.set_session_content_mode(SESSION_KEY, "adult-fiction")
     adult_debug = runtime.handle_command_sync(RPCommand("prompt", ["debug"], "/rp prompt debug"), Event())
+    adult_debug_prompt_p1 = runtime.handle_command_sync(
+        RPCommand("debug", ["prompt"], "/rp debug prompt"), Event()
+    )
+    adult_debug_prompt_p2 = runtime.handle_command_sync(
+        RPCommand("debug", ["prompt", "8", "2"], "/rp debug prompt 8 2"), Event()
+    )
+    adult_debug_context_p1 = runtime.handle_command_sync(
+        RPCommand("debug", ["context"], "/rp debug context"), Event()
+    )
+    adult_debug_context_p2 = runtime.handle_command_sync(
+        RPCommand("debug", ["context", "8", "2"], "/rp debug context 8 2"), Event()
+    )
 
     with store.connect() as conn:
         after_preset = conn.execute(
@@ -272,8 +290,18 @@ def test_prompt_debug_folds_names_and_preserves_storage(
     after_binding = store.get_active_session(SESSION_KEY)["preset_id"]
 
     preset_display = expected_preset_display or preset_id
-    assert "\r" not in safe_debug
-    assert "\r" not in adult_debug
+    for output in (
+        safe_debug,
+        safe_debug_prompt,
+        safe_debug_context,
+        adult_debug,
+        adult_debug_prompt_p1,
+        adult_debug_prompt_p2,
+        adult_debug_context_p1,
+        adult_debug_context_p2,
+    ):
+        assert "\r" not in output
+
     assert safe_debug.splitlines() == [
         f"Compiled prompt modules from preset: {preset_display}",
         "session content_mode: safe",
@@ -290,6 +318,151 @@ def test_prompt_debug_folds_names_and_preserves_storage(
         "- preset:scene mood line: after_char/user Keep descriptions concise and grounded.",
         f"- preset:{expected_long_module_name}: before char/developer Hold pacing steady.",
         "- preset:adult tone: in_chat/assistant For consenting adult-fiction mode, allow mature romantic tension.",
+    ]
+
+    assert safe_debug_prompt.splitlines() == [
+        "Hermes Tavern prompt debug",
+        "card: Alice",
+        "content_mode: safe",
+        "macro_context: char=Alice; user=user-1; session=none; content_mode=safe",
+        f"preset: {preset_id}",
+        "lorebook: none",
+        "persona: none",
+        "note: none",
+        "note_position: before_user",
+        "note_frequency: always",
+        "memory_facts: 0",
+        "memory_summary: none",
+        "modules: 4",
+        "history turns: 0",
+        "rendered messages: 4",
+        "tokens: 24",
+        "showing rows 1-8 of 8 (page 1/1)",
+        "---",
+        "  [module 0] system/char_system: Fictional character.",
+        "  [module 1] system/preset:untitled: Set the opening beat.",
+        "  [module 2] user/preset:scene mood line: Keep descriptions concise and grounded.",
+        f"  [module 3] developer/preset:{expected_long_module_name}: Hold pacing steady.",
+        "  [rendered 0] system: Fictional character.",
+        "  [rendered 1] system: Set the opening beat.",
+        "  [rendered 2] user: Keep descriptions concise and grounded.",
+        "  [rendered 3] developer: Hold pacing steady.",
+    ]
+    assert safe_debug_context.splitlines() == [
+        "Hermes Tavern context budget",
+        "card: Alice",
+        "renderer: chat",
+        "model: anthropic/claude-opus-4-6",
+        "context_window: 200000",
+        "estimated_tokens: 24",
+        "modules: 4",
+        "history turns: 0",
+        "rendered messages: 4",
+        "omitted: lorebook none; persona none; author note none; memory summary none",
+        "showing rows 1-8 of 8 (page 1/1)",
+        "---",
+        "  [module 0] system/char_system tokens=5: Fictional character.",
+        "  [module 1] system/preset:untitled tokens=5: Set the opening beat.",
+        "  [module 2] user/preset:scene mood line tokens=9: Keep descriptions concise and grounded.",
+        f"  [module 3] developer/preset:{expected_long_module_name} tokens=4: Hold pacing steady.",
+        "  [rendered 0] system tokens=5: Fictional character.",
+        "  [rendered 1] system tokens=5: Set the opening beat.",
+        "  [rendered 2] user tokens=9: Keep descriptions concise and grounded.",
+        "  [rendered 3] developer tokens=4: Hold pacing steady.",
+    ]
+
+    assert adult_debug_prompt_p1.splitlines() == [
+        "Hermes Tavern prompt debug",
+        "card: Alice",
+        "content_mode: adult-fiction",
+        "macro_context: char=Alice; user=user-1; session=none; content_mode=adult-fiction",
+        f"preset: {preset_id}",
+        "lorebook: none",
+        "persona: none",
+        "note: none",
+        "note_position: before_user",
+        "note_frequency: always",
+        "memory_facts: 0",
+        "memory_summary: none",
+        "modules: 5",
+        "history turns: 0",
+        "rendered messages: 5",
+        "tokens: 40",
+        "showing rows 1-8 of 10 (page 1/2)",
+        "---",
+        "  [module 0] system/char_system: Fictional character.",
+        "  [module 1] system/preset:untitled: Set the opening beat.",
+        "  [module 2] user/preset:scene mood line: Keep descriptions concise and grounded.",
+        f"  [module 3] developer/preset:{expected_long_module_name}: Hold pacing steady.",
+        "  [module 4] assistant/preset:adult tone: For consenting adult-fiction mode, allow mature romantic tension.",
+        "  [rendered 0] system: Fictional character.",
+        "  [rendered 1] system: Set the opening beat.",
+        "  [rendered 2] user: Keep descriptions concise and grounded.",
+        "next: /rp debug prompt 8 2",
+    ]
+    assert adult_debug_prompt_p2.splitlines() == [
+        "Hermes Tavern prompt debug",
+        "card: Alice",
+        "content_mode: adult-fiction",
+        "macro_context: char=Alice; user=user-1; session=none; content_mode=adult-fiction",
+        f"preset: {preset_id}",
+        "lorebook: none",
+        "persona: none",
+        "note: none",
+        "note_position: before_user",
+        "note_frequency: always",
+        "memory_facts: 0",
+        "memory_summary: none",
+        "modules: 5",
+        "history turns: 0",
+        "rendered messages: 5",
+        "tokens: 40",
+        "showing rows 9-10 of 10 (page 2/2)",
+        "---",
+        "  [rendered 3] developer: Hold pacing steady.",
+        "  [rendered 4] assistant: For consenting adult-fiction mode, allow mature romantic tension.",
+        "prev: /rp debug prompt 8 1",
+    ]
+
+    assert adult_debug_context_p1.splitlines() == [
+        "Hermes Tavern context budget",
+        "card: Alice",
+        "renderer: chat",
+        "model: anthropic/claude-opus-4-6",
+        "context_window: 200000",
+        "estimated_tokens: 40",
+        "modules: 5",
+        "history turns: 0",
+        "rendered messages: 5",
+        "omitted: lorebook none; persona none; author note none; memory summary none",
+        "showing rows 1-8 of 10 (page 1/2)",
+        "---",
+        "  [module 0] system/char_system tokens=5: Fictional character.",
+        "  [module 1] system/preset:untitled tokens=5: Set the opening beat.",
+        "  [module 2] user/preset:scene mood line tokens=9: Keep descriptions concise and grounded.",
+        f"  [module 3] developer/preset:{expected_long_module_name} tokens=4: Hold pacing steady.",
+        "  [module 4] assistant/preset:adult tone tokens=16: For consenting adult-fiction mode, allow mature romantic tension.",
+        "  [rendered 0] system tokens=5: Fictional character.",
+        "  [rendered 1] system tokens=5: Set the opening beat.",
+        "  [rendered 2] user tokens=9: Keep descriptions concise and grounded.",
+        "next: /rp debug context 8 2",
+    ]
+    assert adult_debug_context_p2.splitlines() == [
+        "Hermes Tavern context budget",
+        "card: Alice",
+        "renderer: chat",
+        "model: anthropic/claude-opus-4-6",
+        "context_window: 200000",
+        "estimated_tokens: 40",
+        "modules: 5",
+        "history turns: 0",
+        "rendered messages: 5",
+        "omitted: lorebook none; persona none; author note none; memory summary none",
+        "showing rows 9-10 of 10 (page 2/2)",
+        "---",
+        "  [rendered 3] developer tokens=4: Hold pacing steady.",
+        "  [rendered 4] assistant tokens=16: For consenting adult-fiction mode, allow mature romantic tension.",
+        "prev: /rp debug context 8 1",
     ]
 
     assert tuple(after_preset) == tuple(before_preset)

@@ -26,6 +26,16 @@ _router = ModelRouter()
 _ERROR = object()
 
 
+def _display_module_name(name: Any) -> str:
+    """Fold preset module name whitespace for single-line rows without truncation."""
+    raw = str(name or "")
+    if not raw.startswith("preset:"):
+        return raw
+    suffix = raw.removeprefix("preset:")
+    folded = _mobile_preview(suffix, len(suffix)) or "untitled"
+    return f"preset:{folded}"
+
+
 def debug_prompt(runtime, command: RPCommand, event: Any) -> str:
     session_key = session_key_from_event(event)
     session = runtime.store.get_active_session(session_key)
@@ -59,7 +69,7 @@ def debug_prompt(runtime, command: RPCommand, event: Any) -> str:
     macro_context = _build_macro_context(card, session, event)
     debug_rows: list[tuple[str, str, str]] = []
     for i, m in enumerate(ctx.modules):
-        debug_rows.append((f"module {i}", f"{m.role}/{m.name}", m.content))
+        debug_rows.append((f"module {i}", f"{m.role}/{_display_module_name(m.name)}", m.content))
     for i, turn in enumerate(ctx.history):
         debug_rows.append((f"history {i}", turn.get("role", "unknown"), turn.get("content", "")))
     for i, message in enumerate(rendered):
@@ -142,7 +152,7 @@ def debug_context(runtime, command: RPCommand, event: Any) -> str:
         rows.append(
             (
                 f"module {i}",
-                f"{module.role}/{module.name}",
+                f"{module.role}/{_display_module_name(module.name)}",
                 row_content,
                 estimate_tokens(row_content),
             )
