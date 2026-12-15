@@ -459,7 +459,8 @@ def lore_debug(runtime: Any, event: Any) -> str:
         secondary = _safe_lore_keys(entry.get("secondary_keys_json"))
         state = "enabled" if _as_status_bool(entry.get("enabled")) else "disabled"
         order = _display_insertion_order(entry.get("insertion_order"))
-        display = display_lore_position(entry.get("position"))
+        raw_position = display_lore_position(entry.get("position"))
+        display = mobile_preview(raw_position, len(raw_position)) or "before_char"
         flags = []
         if _as_status_bool(entry.get("constant")):
             flags.append("constant")
