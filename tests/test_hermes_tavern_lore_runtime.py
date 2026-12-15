@@ -450,10 +450,10 @@ async def test_lore_runtime_import_list_use_test_debug(tmp_path):
 
 @pytest.mark.asyncio
 async def test_lore_list_previews_newline_and_blank_sources(tmp_path):
-    """换行超长来源与纯空白来源在列表中各占一行，存储中的完整 ID 不变。"""
+    """换行超长来源与纯空白来源在列表和详情中均保持单行，存储中的完整来源和 ID 不变。"""
     store = TavernStore(tmp_path / "tavern.sqlite3")
-    long_source = "lorebooks/river\n" + ("pilot " * 12) + "atlas.json"
-    blank_source = " \n\t "
+    long_source = "lorebooks/river\r\n\t  " + ("pilot " * 12) + "atlas.json"
+    blank_source = " \r\n\t "
     visible = " ".join(long_source.split())
     assert "\n" in long_source
     assert len(visible) > 48
@@ -469,6 +469,12 @@ async def test_lore_list_previews_newline_and_blank_sources(tmp_path):
     runtime = TavernRuntime(store)
 
     listed = await runtime.handle_command(RPCommand("lore", ["list"], "/rp lore list"), Event())
+    inspected_long = await runtime.handle_command(
+        RPCommand("lore", ["inspect", long_id], f"/rp lore inspect {long_id}"), Event()
+    )
+    inspected_blank = await runtime.handle_command(
+        RPCommand("lore", ["inspect", blank_id], f"/rp lore inspect {blank_id}"), Event()
+    )
 
     lines = listed.splitlines()
     assert lines[0] == "Hermes Tavern lorebooks:"
@@ -485,10 +491,58 @@ async def test_lore_list_previews_newline_and_blank_sources(tmp_path):
     assert "source: :" in blank_line
     assert f"({long_id})" in long_line
     assert f"({blank_id})" in blank_line
+    assert inspected_long.splitlines() == [
+        f"Lorebook: River Atlas ({long_id[:8]})",
+        f"source: {visible}",
+        "entries: 0 total, 0 enabled, 0 constant, 0 regex",
+        "showing entries 0-0 of 0 (page 1/1)",
+        f"use: /rp lore use {long_id[:8]}",
+        "test: /rp lore test <message>",
+    ]
+    assert inspected_blank.splitlines() == [
+        f"Lorebook: Blank Source ({blank_id[:8]})",
+        "source: ",
+        "entries: 0 total, 0 enabled, 0 constant, 0 regex",
+        "showing entries 0-0 of 0 (page 1/1)",
+        f"use: /rp lore use {blank_id[:8]}",
+        "test: /rp lore test <message>",
+    ]
     assert store.get_lorebook(long_id)["id"] == long_id
     assert store.get_lorebook(blank_id)["id"] == blank_id
     assert store.get_lorebook(long_id)["source"] == long_source
     assert store.get_lorebook(blank_id)["source"] == blank_source
+
+
+@pytest.mark.asyncio
+async def test_lore_inspect_preserves_missing_source_fallback(tmp_path, monkeypatch):
+    store = TavernStore(tmp_path / "tavern.sqlite3")
+    lorebook_id = "lb-missing-source-0123456789abcdef"
+    store.save_lorebook(
+        ImportedLorebook(name="Missing Source", source="placeholder.json", raw={}, entries=(), id=lorebook_id)
+    )
+    original_get_lorebook = store.get_lorebook
+
+    def get_without_source(ref: str):
+        row = original_get_lorebook(ref)
+        if row is None:
+            return None
+        row = dict(row)
+        row.pop("source", None)
+        return row
+
+    monkeypatch.setattr(store, "get_lorebook", get_without_source)
+    response = await TavernRuntime(store).handle_command(
+        RPCommand("lore", ["inspect", lorebook_id], f"/rp lore inspect {lorebook_id}"), Event()
+    )
+
+    assert response.splitlines() == [
+        f"Lorebook: Missing Source ({lorebook_id[:8]})",
+        "source: imported",
+        "entries: 0 total, 0 enabled, 0 constant, 0 regex",
+        "showing entries 0-0 of 0 (page 1/1)",
+        f"use: /rp lore use {lorebook_id[:8]}",
+        "test: /rp lore test <message>",
+    ]
 
 
 @pytest.mark.asyncio
