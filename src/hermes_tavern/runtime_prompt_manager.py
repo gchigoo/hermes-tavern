@@ -153,20 +153,30 @@ def prompt_set_enabled(runtime: Any, command: RPCommand, event: Any, *, enabled:
     )
 
 
+def _debug_module_name(value: Any) -> str:
+    """Fold whitespace on compiled module names while preserving any `preset:` prefix."""
+    raw = str(value or "")
+    if raw.startswith("preset:"):
+        return f"preset:{_display_name(raw.removeprefix('preset:'), fallback='untitled')}"
+    return _display_name(raw, fallback="untitled")
+
+
 def prompt_debug(runtime: Any, event: Any) -> str:
     _, session, preset = _active_preset(runtime, event)
     if session is None:
         return "No active Hermes Tavern session."
     if preset is None:
         return "No preset is bound to this session. Use /rp preset use <preset> first."
+    preset_name = _display_name(preset.get("name"), fallback=preset["id"])
     modules = runtime._session_preset_modules(session)
     lines = [
-        f"Compiled prompt modules from preset: {preset['name']}",
+        f"Compiled prompt modules from preset: {preset_name}",
         f"session content_mode: {session.get('content_mode') or 'safe'}",
         f"compiled modules: {len(modules)}",
     ]
     for module in modules:
         preview = mobile_preview(module.content, 80)
+        module_name = _debug_module_name(module.name)
         # Debug display collapses position whitespace and does not rewrite the stored position.
-        lines.append(f"- {module.name}: {mobile_preview(module.position, 48)}/{module.role} {preview}")
+        lines.append(f"- {module_name}: {mobile_preview(module.position, 48)}/{module.role} {preview}")
     return "\n".join(lines)
