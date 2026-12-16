@@ -123,6 +123,15 @@ def _display_insertion_order(value: Any) -> int:
     return order if isinstance(order, int) else 0
 
 
+def _preview_lore_keys(keys: list[Any], limit: int = 3) -> list[str]:
+    """Slice first and fold each displayed activation key onto one line."""
+    previews: list[str] = []
+    for key in keys[:limit]:
+        raw_key = "" if key is None else str(key)
+        previews.append(mobile_preview(raw_key, len(raw_key)))
+    return previews
+
+
 def _lorebook_export_filename(lorebook_id: Any) -> str:
     safe = "".join(
         char if char.isalnum() or char in {"-", "_", "."} else "_"
@@ -477,14 +486,16 @@ def lore_debug(runtime: Any, event: Any) -> str:
         flag_text = f" [{', '.join(flags)}]" if flags else ""
         raw_title = str(entry.get("title") or "")
         title = mobile_preview(raw_title, len(raw_title)) or "untitled"
-        line = f"  - {title}: {state}{flag_text}, keys={keys[:3]}"
+        displayed_keys = _preview_lore_keys(keys)
+        line = f"  - {title}: {state}{flag_text}, keys={displayed_keys}"
         if len(keys) > 3:
             line += f", ... (+{len(keys) - 3} keys)"
         if secondary:
             line += f", secondary={len(secondary)}"
             if stored_flag_is_false(entry.get("raw_json"), "selective"):
                 line += ", secondary-filter=off"
-            line += f", secondary-keys={secondary[:3]}"
+            displayed_secondary = _preview_lore_keys(secondary)
+            line += f", secondary-keys={displayed_secondary}"
             if len(secondary) > 3:
                 line += f", ... (+{len(secondary) - 3} secondary keys)"
         lines.append(f"{line}, order={order}, position={display}")
