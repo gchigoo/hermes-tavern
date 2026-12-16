@@ -262,7 +262,7 @@ async def test_lore_debug_folds_multiline_activation_keys(tmp_path):
 
 
 @pytest.mark.asyncio
-async def test_lore_runtime_inspect_and_debug_distinguish_inactive_secondary_filters(tmp_path):
+async def test_lore_runtime_inspect_and_debug_distinguish_inactive_secondary_filters(tmp_path, monkeypatch):
     store = TavernStore(tmp_path / "tavern.sqlite3")
     session_key = "telegram:chat:chat-1:thread:main:user:user-1"
     store.start_session(session_key)
@@ -307,6 +307,57 @@ async def test_lore_runtime_inspect_and_debug_distinguish_inactive_secondary_fil
         "  - Default Filter: enabled, keys=['moon'], secondary=3, secondary-keys=['night', 'sky', 'cloud'], order=0, position=before_char"
     ) in debug.splitlines()
     assert "  - Blank Filter: enabled, keys=['moon'], order=0, position=before_char" in debug.splitlines()
+
+    lazy_entries = (
+        ImportedLorebookEntry(
+            id="plain-empty", title="Plain Empty", content="Content", keys=("moon",),
+            secondary_keys=(), raw={"selective": False, "row": "plain"},
+        ),
+        ImportedLorebookEntry(
+            id="disabled-empty", title="Disabled Empty", content="Content", keys=("sun",),
+            secondary_keys=(), enabled=False, raw={"selective": False, "row": "disabled"},
+        ),
+        ImportedLorebookEntry(
+            id="constant-empty", title="Constant Empty", content="Content", keys=("star",),
+            secondary_keys=(), constant=True, raw={"selective": False, "row": "constant"},
+        ),
+        ImportedLorebookEntry(
+            id="blank-secondary", title="Blank Secondary", content="Content", keys=("mist",),
+            secondary_keys=(" ",), raw={"selective": False, "row": "blank"},
+        ),
+        ImportedLorebookEntry(
+            id="with-secondary", title="With Secondary", content="Content", keys=("dawn",),
+            secondary_keys=("night",), raw={"selective": False, "row": "secondary"},
+        ),
+    )
+    lazy_book_id = store.save_lorebook(
+        ImportedLorebook(name="Lazy Atlas", source="test", raw={}, entries=lazy_entries, id="atlas-lazy")
+    )
+    store.set_session_lorebook(session_key, lazy_book_id)
+    stored_lazy_entries = store.list_lorebook_entries(lazy_book_id)
+    raw_payloads = {row["raw_json"]: row["title"] for row in stored_lazy_entries}
+    decoded_entries: list[str] = []
+    loads = json.loads
+
+    def recording_loads(value, *args, **kwargs):
+        if isinstance(value, str) and value in raw_payloads:
+            decoded_entries.append(raw_payloads[value])
+        return loads(value, *args, **kwargs)
+
+    with monkeypatch.context() as mp:
+        mp.setattr(json, "loads", recording_loads)
+        lazy_debug = await runtime.handle_command(RPCommand("lore", ["debug"], "/rp lore debug"), event)
+
+    lazy_lines = lazy_debug.splitlines()
+    assert decoded_entries == ["With Secondary"]
+    assert "  - Plain Empty: enabled, keys=['moon'], order=0, position=before_char" in lazy_lines
+    assert "  - Disabled Empty: disabled, keys=['sun'], order=0, position=before_char" in lazy_lines
+    assert "  - Constant Empty: enabled [constant], keys=['star'], order=0, position=before_char" in lazy_lines
+    assert "  - Blank Secondary: enabled, keys=['mist'], order=0, position=before_char" in lazy_lines
+    assert (
+        "  - With Secondary: enabled, keys=['dawn'], secondary=1, secondary-filter=off, "
+        "secondary-keys=['night'], order=0, position=before_char"
+    ) in lazy_lines
 
 
 @pytest.mark.asyncio
@@ -2694,6 +2745,17 @@ async def test_lore_runtime_inspect_numeric_suffix_prefers_prefix_then_exact_nam
             None,
             ("secondary=2, secondary-filter=off, secondary-keys=['(a+)+',",),
             id="selective-false-skips-secondary-rejection",
+        ),
+        pytest.param(
+            ("moon",),
+            (),
+            True,
+            False,
+            True,
+            {"selective": False},
+            None,
+            ("enabled [regex]", "keys=['moon'], order=0, position=before_char"),
+            id="empty-secondary-with-selective-false-omits-filter-flag",
         ),
         pytest.param(
             ("(a+)+",),

@@ -510,7 +510,7 @@ def lore_debug(runtime: Any, event: Any) -> str:
         display = mobile_preview(raw_position, len(raw_position)) or "before_char"
         is_constant = _as_status_bool(entry.get("constant"))
         is_regex = _as_status_bool(entry.get("regex"))
-        selective_off = stored_flag_is_false(entry.get("raw_json"), "selective")
+        selective_off = False
         flags = []
         if is_constant:
             flags.append("constant")
@@ -524,6 +524,7 @@ def lore_debug(runtime: Any, event: Any) -> str:
         if len(keys) > 3:
             line += f", ... (+{len(keys) - 3} keys)"
         if secondary:
+            selective_off = stored_flag_is_false(entry.get("raw_json"), "selective")
             line += f", secondary={len(secondary)}"
             if selective_off:
                 line += ", secondary-filter=off"
