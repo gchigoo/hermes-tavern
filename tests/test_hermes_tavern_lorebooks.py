@@ -1322,14 +1322,14 @@ def test_lorebook_secondary_regex_rejection_excludes_entry():
 
 
 @pytest.mark.parametrize(
-    ("secondary_key", "expected_reason"),
+    ("primary_key", "secondary_key", "probe", "expected_reason"),
     [
-        pytest.param("(a+)+", "regex rejected: nested quantifier", id="nested-quantifier"),
-        pytest.param("b" * 257, "regex rejected: pattern too long", id="pattern-too-long"),
+        pytest.param("mo+n", "(a+)+", "moon", "regex rejected: nested quantifier", id="nested-quantifier"),
+        pytest.param("moon", "b" * 257, "moon aaa", "regex rejected: pattern too long", id="pattern-too-long"),
     ],
 )
 def test_lorebook_selective_false_skips_secondary_regex_rejection(
-    monkeypatch, secondary_key, expected_reason
+    monkeypatch, primary_key, secondary_key, probe, expected_reason
 ):
     import re
 
@@ -1344,7 +1344,7 @@ def test_lorebook_selective_false_skips_secondary_regex_rejection(
 
     base = {
         "content": "Selective lore",
-        "keys_json": '["moon"]',
+        "keys_json": json.dumps([primary_key]),
         "secondary_keys_json": json.dumps([secondary_key]),
         "enabled": 1,
         "regex": 1,
@@ -1356,10 +1356,10 @@ def test_lorebook_selective_false_skips_secondary_regex_rejection(
         {**base, "id": "default", "title": "SelectiveDefault"},
     ]
 
-    result = match_lorebook_entries(entries, "moon aaa")
+    result = match_lorebook_entries(entries, probe)
     modules = modules_from_lore_matches(result)
 
-    assert [(item.entry_id, item.reason) for item in result.matches] == [("off", "key match: moon")]
+    assert [(item.entry_id, item.reason) for item in result.matches] == [("off", f"key match: {primary_key}")]
     assert [module.name for module in modules] == ["lore:SelectiveOff"]
     assert [(item.entry_id, item.reason) for item in result.excluded] == [
         ("on", expected_reason),

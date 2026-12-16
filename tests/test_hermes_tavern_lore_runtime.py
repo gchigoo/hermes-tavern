@@ -2887,16 +2887,18 @@ async def test_lore_debug_reports_bounded_regex_rejection_reasons(
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
-    ("secondary_keys", "expected_rejection"),
+    ("primary_keys", "secondary_keys", "session_probe", "expected_rejection"),
     [
-        pytest.param(("(a+)+",), "regex rejected: nested quantifier", id="nested-quantifier"),
-        pytest.param(("b" * 257,), "regex rejected: pattern too long", id="pattern-too-long"),
+        pytest.param(("mo+n",), ("(a+)+",), "moon", "regex rejected: nested quantifier", id="nested-quantifier"),
+        pytest.param(("moon",), ("b" * 257,), "The moon rises.", "regex rejected: pattern too long", id="pattern-too-long"),
     ],
 )
 async def test_lore_runtime_selective_false_skips_secondary_regex_rejection_across_activation_and_debug(
     tmp_path,
     monkeypatch,
+    primary_keys,
     secondary_keys,
+    session_probe,
     expected_rejection,
 ):
     import re
@@ -2911,7 +2913,7 @@ async def test_lore_runtime_selective_false_skips_secondary_regex_rejection_acro
             id=entry_id,
             title=title,
             content=shared_content,
-            keys=("moon",),
+            keys=primary_keys,
             secondary_keys=secondary_keys,
             enabled=True,
             constant=False,
@@ -2946,7 +2948,7 @@ async def test_lore_runtime_selective_false_skips_secondary_regex_rejection_acro
 
     with monkeypatch.context() as mp:
         mp.setattr("plugins.hermes_tavern.lorebook.re.search", guarded_activation_search)
-        modules = session_lore_modules(runtime, session_before, "The moon rises.", [])
+        modules = session_lore_modules(runtime, session_before, session_probe, [])
         tested = await runtime.handle_command(RPCommand("lore", ["test", "moon"], "/rp lore test moon"), Event())
 
     with monkeypatch.context() as mp:
@@ -2960,7 +2962,7 @@ async def test_lore_runtime_selective_false_skips_secondary_regex_rejection_acro
 
     tested_lines = tested.splitlines()
     assert "Lorebook test: 1 matched, 2 excluded," in tested_lines[0]
-    assert "  + SelectiveOff: key match: moon | position=before_char" in tested_lines
+    assert f"  + SelectiveOff: key match: {primary_keys[0]} | position=before_char" in tested_lines
     assert f"  - SelectiveOn: {expected_rejection} | position=before_char" in tested_lines
     assert f"  - SelectiveDefault: {expected_rejection} | position=before_char" in tested_lines
     assert shared_content not in tested
@@ -2971,6 +2973,7 @@ async def test_lore_runtime_selective_false_skips_secondary_regex_rejection_acro
         if line.startswith("  - ")
     }
     assert set(debug_lines) == {"SelectiveOff", "SelectiveOn", "SelectiveDefault"}
+    assert "[regex]" in debug_lines["SelectiveOff"]
     assert "secondary-filter=off" in debug_lines["SelectiveOff"]
     assert debug_lines["SelectiveOff"].endswith(", order=0, position=before_char")
     assert "regex rejected" not in debug_lines["SelectiveOff"]
