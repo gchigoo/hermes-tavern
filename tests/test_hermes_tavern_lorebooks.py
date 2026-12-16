@@ -1367,6 +1367,74 @@ def test_lorebook_selective_false_skips_secondary_regex_rejection(
     ]
 
 
+@pytest.mark.parametrize(
+    ("secondary_key", "expected_reason", "exact_reason"),
+    [
+        pytest.param("[", "regex error: ", False, id="syntax-error"),
+        pytest.param("night", "secondary key filter miss", True, id="filter-miss"),
+    ],
+)
+def test_lorebook_selective_false_skips_executable_secondary_regex(
+    monkeypatch, secondary_key, expected_reason, exact_reason
+):
+    import re
+
+    real_search = re.search
+
+    def guarded_search(pattern, string, flags=0):
+        if pattern == secondary_key:
+            raise AssertionError(f"re.search should not be called for selective-off secondary key {pattern!r}")
+        return real_search(pattern, string, flags=flags)
+
+    content = "Selective lore"
+    base = {
+        "content": content,
+        "keys_json": json.dumps(["mo+n"]),
+        "secondary_keys_json": json.dumps([secondary_key]),
+        "enabled": 1,
+        "regex": 1,
+        "probability": 1,
+    }
+    entries = [
+        {**base, "id": "off", "title": "SelectiveOff", "raw_json": '{"selective": false}'},
+        {**base, "id": "on", "title": "SelectiveOn", "raw_json": '{"selective": true}'},
+        {**base, "id": "default", "title": "SelectiveDefault"},
+    ]
+
+    with monkeypatch.context() as mp:
+        mp.setattr("plugins.hermes_tavern.lorebook.re.search", guarded_search)
+        off_only = match_lorebook_entries([entries[0]], "moon")
+
+    assert [(item.entry_id, item.reason) for item in off_only.matches] == [("off", "key match: mo+n")]
+    assert [module.name for module in modules_from_lore_matches(off_only)] == ["lore:SelectiveOff"]
+    assert not off_only.excluded
+
+    recorded_patterns: list[str] = []
+
+    def spy_search(pattern, string, flags=0):
+        recorded_patterns.append(pattern)
+        return real_search(pattern, string, flags=flags)
+
+    with monkeypatch.context() as mp:
+        mp.setattr("plugins.hermes_tavern.lorebook.re.search", spy_search)
+        result = match_lorebook_entries(entries, "moon")
+    modules = modules_from_lore_matches(result)
+
+    assert recorded_patterns == ["mo+n", "mo+n", secondary_key, "mo+n", secondary_key]
+    assert [(item.entry_id, item.reason) for item in result.matches] == [("off", "key match: mo+n")]
+    assert [module.name for module in modules] == ["lore:SelectiveOff"]
+    assert [item.entry_id for item in result.excluded] == ["on", "default"]
+    for item in result.excluded:
+        if exact_reason:
+            assert item.reason == expected_reason
+        else:
+            assert item.reason.startswith(expected_reason)
+        assert item.module is None
+        assert content not in item.reason
+        assert content not in item.title
+    assert all(content not in line for line in result.debug)
+
+
 @pytest.mark.parametrize("keyword", ("regex error", "regex rejected"))
 @pytest.mark.parametrize("regex", (False, True))
 @pytest.mark.parametrize("key_position", ("primary", "secondary"))

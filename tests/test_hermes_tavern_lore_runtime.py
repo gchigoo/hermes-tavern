@@ -2987,3 +2987,117 @@ async def test_lore_runtime_selective_false_skips_secondary_regex_rejection_acro
     assert store.get_lorebook(lorebook_id) == lorebook_before
     assert store.list_lorebook_entries(lorebook_id) == entries_before
     assert store.get_active_session(session_key) == session_before
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("secondary_key", "expected_reason", "exact_reason"),
+    [
+        pytest.param("[", "regex error: ", False, id="syntax-error"),
+        pytest.param("night", "secondary key filter miss", True, id="filter-miss"),
+    ],
+)
+async def test_lore_runtime_selective_false_skips_executable_secondary_regex_across_activation_and_debug(
+    tmp_path,
+    monkeypatch,
+    secondary_key,
+    expected_reason,
+    exact_reason,
+):
+    import re
+    from plugins.hermes_tavern.runtime_prompt_modules import session_lore_modules
+
+    store = TavernStore(tmp_path / "tavern.sqlite3")
+    session_key = "telegram:chat:chat-1:thread:main:user:user-1"
+    store.start_session(session_key)
+    shared_content = "SHARED_MOON_SECRET_LORE"
+    entries = tuple(
+        ImportedLorebookEntry(
+            id=entry_id,
+            title=title,
+            content=shared_content,
+            keys=("mo+n",),
+            secondary_keys=(secondary_key,),
+            enabled=True,
+            constant=False,
+            regex=True,
+            raw=raw,
+        )
+        for entry_id, title, raw in (
+            ("selective-off", "SelectiveOff", {"selective": False}),
+            ("selective-on", "SelectiveOn", {"selective": True}),
+            ("selective-default", "SelectiveDefault", {}),
+        )
+    )
+    lorebook_id = store.save_lorebook(
+        ImportedLorebook(name="Atlas", source="test", raw={"name": "Atlas"}, entries=entries, id="atlas")
+    )
+    store.set_session_lorebook(session_key, lorebook_id)
+    lorebook_before = store.get_lorebook(lorebook_id)
+    entries_before = store.list_lorebook_entries(lorebook_id)
+    session_before = store.get_active_session(session_key)
+    assert session_before is not None
+
+    runtime = TavernRuntime(store)
+    real_search = re.search
+    recorded_patterns: list[str] = []
+
+    def spy_activation_search(pattern, string, flags=0):
+        recorded_patterns.append(pattern)
+        return real_search(pattern, string, flags=flags)
+
+    def forbid_regex_exec(*args, **kwargs):
+        raise AssertionError("lore_debug must never compile or execute user regexes")
+
+    with monkeypatch.context() as mp:
+        mp.setattr("plugins.hermes_tavern.lorebook.re.search", spy_activation_search)
+        modules = session_lore_modules(runtime, session_before, "moon", [])
+        tested = await runtime.handle_command(RPCommand("lore", ["test", "moon"], "/rp lore test moon"), Event())
+
+    with monkeypatch.context() as mp:
+        mp.setattr(re, "search", forbid_regex_exec)
+        mp.setattr(re, "compile", forbid_regex_exec)
+        debug = await runtime.handle_command(RPCommand("lore", ["debug"], "/rp lore debug"), Event())
+
+    assert recorded_patterns.count("mo+n") == 6
+    assert recorded_patterns.count(secondary_key) == 4
+    assert [(module.name, module.content) for module in modules] == [
+        ("lore:SelectiveOff", shared_content),
+    ]
+
+    tested_lines = tested.splitlines()
+    assert "Lorebook test: 1 matched, 2 excluded," in tested_lines[0]
+    assert "  + SelectiveOff: key match: mo+n | position=before_char" in tested_lines
+    for control_title in ("SelectiveOn", "SelectiveDefault"):
+        prefix = f"  - {control_title}: "
+        suffix = " | position=before_char"
+        matching = [line for line in tested_lines if line.startswith(prefix) and line.endswith(suffix)]
+        assert len(matching) == 1
+        reason = matching[0].removeprefix(prefix).removesuffix(suffix)
+        if exact_reason:
+            assert reason == expected_reason
+        else:
+            assert reason.startswith(expected_reason)
+    assert shared_content not in tested
+
+    debug_lines = {
+        line.split(": ", 1)[0].removeprefix("  - "): line
+        for line in debug.splitlines()
+        if line.startswith("  - ")
+    }
+    assert set(debug_lines) == {"SelectiveOff", "SelectiveOn", "SelectiveDefault"}
+    assert "[regex]" in debug_lines["SelectiveOff"]
+    assert "secondary-filter=off" in debug_lines["SelectiveOff"]
+    assert debug_lines["SelectiveOff"].endswith(", order=0, position=before_char")
+    assert "regex rejected" not in debug_lines["SelectiveOff"]
+    assert "regex error" not in debug_lines["SelectiveOff"]
+    for control_title in ("SelectiveOn", "SelectiveDefault"):
+        assert "secondary-filter=off" not in debug_lines[control_title]
+        assert debug_lines[control_title].endswith(", order=0, position=before_char")
+        assert "regex rejected" not in debug_lines[control_title]
+        assert "regex error" not in debug_lines[control_title]
+    assert shared_content not in debug
+
+    assert store.get_lorebook(lorebook_id) == lorebook_before
+    assert store.list_lorebook_entries(lorebook_id) == entries_before
+    assert store.get_active_session(session_key) == session_before
