@@ -1321,6 +1321,52 @@ def test_lorebook_secondary_regex_rejection_excludes_entry():
     assert result.excluded[0].reason == "regex rejected: nested quantifier"
 
 
+@pytest.mark.parametrize(
+    ("secondary_key", "expected_reason"),
+    [
+        pytest.param("(a+)+", "regex rejected: nested quantifier", id="nested-quantifier"),
+        pytest.param("b" * 257, "regex rejected: pattern too long", id="pattern-too-long"),
+    ],
+)
+def test_lorebook_selective_false_skips_secondary_regex_rejection(
+    monkeypatch, secondary_key, expected_reason
+):
+    import re
+
+    real_search = re.search
+
+    def guarded_search(pattern, string, flags=0):
+        if pattern == secondary_key:
+            raise AssertionError(f"re.search should not be called for rejected secondary key {pattern!r}")
+        return real_search(pattern, string, flags=flags)
+
+    monkeypatch.setattr("plugins.hermes_tavern.lorebook.re.search", guarded_search)
+
+    base = {
+        "content": "Selective lore",
+        "keys_json": '["moon"]',
+        "secondary_keys_json": json.dumps([secondary_key]),
+        "enabled": 1,
+        "regex": 1,
+        "probability": 1,
+    }
+    entries = [
+        {**base, "id": "off", "title": "SelectiveOff", "raw_json": '{"selective": false}'},
+        {**base, "id": "on", "title": "SelectiveOn", "raw_json": '{"selective": true}'},
+        {**base, "id": "default", "title": "SelectiveDefault"},
+    ]
+
+    result = match_lorebook_entries(entries, "moon aaa")
+    modules = modules_from_lore_matches(result)
+
+    assert [(item.entry_id, item.reason) for item in result.matches] == [("off", "key match: moon")]
+    assert [module.name for module in modules] == ["lore:SelectiveOff"]
+    assert [(item.entry_id, item.reason) for item in result.excluded] == [
+        ("on", expected_reason),
+        ("default", expected_reason),
+    ]
+
+
 @pytest.mark.parametrize("keyword", ("regex error", "regex rejected"))
 @pytest.mark.parametrize("regex", (False, True))
 @pytest.mark.parametrize("key_position", ("primary", "secondary"))
