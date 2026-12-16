@@ -14,7 +14,8 @@ from plugins.hermes_tavern.importers.lorebooks import (
     ImportedLorebookEntry,
     import_st_lorebook_json,
 )
-from plugins.hermes_tavern.lorebook import match_lorebook_entries
+from plugins.hermes_tavern import runtime_lore
+from plugins.hermes_tavern.lorebook import LoreMatch, LoreMatchResult, match_lorebook_entries
 from plugins.hermes_tavern.runtime import TavernRuntime
 from plugins.hermes_tavern.runtime_utils import mobile_preview
 from plugins.hermes_tavern.hermes_home import get_hermes_home
@@ -655,6 +656,193 @@ async def test_lore_test_folds_entry_position(tmp_path, monkeypatch, stored_posi
         "debug: /rp lore debug",
     ]
     assert original_list_entries(lorebook_id) == stored_before
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("regex_key", "expected_reason"),
+    [
+        pytest.param("moon\r\n\ttide", "key match: moon tide", id="crlf-tab"),
+        pytest.param(
+            "  moon\r\n\t  \u2028  \u2029  tide   ",
+            "key match: moon tide",
+            id="unicode-line-separators-and-spaces",
+        ),
+        pytest.param(
+            "moon\r\n\t" + ("segment_" * 16) + "\u2028end",
+            "key match: moon " + ("segment_" * 16) + " end",
+            id="long-multiline-untruncated",
+        ),
+    ],
+)
+async def test_lore_test_folds_matched_regex_key_reason(tmp_path, regex_key, expected_reason):
+    store = TavernStore(tmp_path / "tavern.sqlite3")
+    session_key = "telegram:chat:chat-1:thread:main:user:user-1"
+    store.start_session(session_key)
+    lorebook_id = "atlas-test-match-reason-01234567"
+    store.save_lorebook(
+        ImportedLorebook(
+            name="Atlas",
+            source="atlas.json",
+            raw={"name": "Atlas"},
+            entries=(
+                ImportedLorebookEntry(
+                    id="moon",
+                    title="Moon",
+                    content="Content",
+                    keys=(regex_key,),
+                    regex=True,
+                    insertion_order=0,
+                ),
+            ),
+            id=lorebook_id,
+        )
+    )
+    store.set_session_lorebook(session_key, lorebook_id)
+    stored_before = store.list_lorebook_entries(lorebook_id)
+
+    query_text = f"prefix{regex_key}suffix"
+    direct_result = match_lorebook_entries(stored_before, query_text)
+    assert len(direct_result.matches) == 1
+    assert direct_result.matches[0].reason == f"key match: {regex_key}"
+
+    tested = await TavernRuntime(store).handle_command(
+        RPCommand("lore", ["test", query_text], f"/rp lore test {query_text}"),
+        Event(),
+    )
+
+    assert tested.splitlines() == [
+        "Lorebook test: 1 matched, 0 excluded, tokens: 1",
+        "matched:",
+        f"  + Moon: {expected_reason} | position=before_char",
+        "debug: /rp lore debug",
+    ]
+    assert store.list_lorebook_entries(lorebook_id) == stored_before
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("bad_regex", "raw_separator", "expected_prefix"),
+    [
+        pytest.param("[z-\n]", "\n", "regex error: bad character range z-", id="lf-regex-error"),
+        pytest.param("[\u2029-\u2028]", "\u2028", "regex error: bad character range -", id="unicode-sep-regex-error"),
+    ],
+)
+async def test_lore_test_folds_excluded_regex_error_reason(tmp_path, bad_regex, raw_separator, expected_prefix):
+    store = TavernStore(tmp_path / "tavern.sqlite3")
+    session_key = "telegram:chat:chat-1:thread:main:user:user-1"
+    store.start_session(session_key)
+    lorebook_id = "atlas-test-err-reason-0123456789"
+    store.save_lorebook(
+        ImportedLorebook(
+            name="Atlas",
+            source="atlas.json",
+            raw={"name": "Atlas"},
+            entries=(
+                ImportedLorebookEntry(
+                    id="bad",
+                    title="BadRegex",
+                    content="Content",
+                    keys=(bad_regex,),
+                    regex=True,
+                    insertion_order=0,
+                ),
+            ),
+            id=lorebook_id,
+        )
+    )
+    store.set_session_lorebook(session_key, lorebook_id)
+    stored_before = store.list_lorebook_entries(lorebook_id)
+
+    direct_result = match_lorebook_entries(stored_before, "moon")
+    assert len(direct_result.excluded) == 1
+    raw_reason = direct_result.excluded[0].reason
+    assert raw_reason.startswith("regex error:")
+    assert raw_separator in raw_reason
+    expected_reason = " ".join(raw_reason.split())
+    assert expected_reason.startswith(expected_prefix)
+
+    tested = await TavernRuntime(store).handle_command(
+        RPCommand("lore", ["test", "moon"], "/rp lore test moon"),
+        Event(),
+    )
+
+    assert tested.splitlines() == [
+        "Lorebook test: 0 matched, 1 excluded, tokens: 0",
+        "matched: none",
+        "excluded sample:",
+        f"  - BadRegex: {expected_reason} | position=before_char",
+        "debug: /rp lore debug",
+    ]
+    assert store.list_lorebook_entries(lorebook_id) == stored_before
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("raw_reason", "expected_reason"),
+    [
+        pytest.param("", "", id="empty"),
+        pytest.param(" \r\n\t\u2028\u2029 ", "", id="whitespace-only"),
+        pytest.param("\u2028", "", id="unicode-line-separator-only"),
+        pytest.param(None, "", id="none"),
+        pytest.param(0, "0", id="zero-int"),
+        pytest.param(False, "False", id="bool-false"),
+        pytest.param(7, "7", id="non-string-int"),
+        pytest.param(
+            "regex error:\r\n\t" + ("detail_" * 20) + "\u2028end",
+            "regex error: " + ("detail_" * 20) + " end",
+            id="long-multiline-synthetic-untruncated",
+        ),
+    ],
+)
+async def test_lore_test_folds_synthetic_match_reasons(tmp_path, monkeypatch, raw_reason, expected_reason):
+    store = TavernStore(tmp_path / "tavern.sqlite3")
+    session_key = "telegram:chat:chat-1:thread:main:user:user-1"
+    store.start_session(session_key)
+    lorebook_id = "atlas-test-synth-reason-0123456"
+    store.save_lorebook(
+        ImportedLorebook(
+            name="Atlas",
+            source="atlas.json",
+            raw={"name": "Atlas"},
+            entries=(
+                ImportedLorebookEntry(
+                    id="moon",
+                    title="Moon",
+                    content="Content",
+                    keys=("moon",),
+                    insertion_order=0,
+                ),
+            ),
+            id=lorebook_id,
+        )
+    )
+    store.set_session_lorebook(session_key, lorebook_id)
+    stored_before = store.list_lorebook_entries(lorebook_id)
+
+    def fake_match_lorebook_entries(entries, text, **kwargs):
+        return LoreMatchResult(
+            matches=(LoreMatch("moon", "Moon", True, raw_reason, position="before_char"),),
+            excluded=(LoreMatch("tide", "Tide", False, raw_reason, position="after_char"),),
+            token_budget=1,
+        )
+
+    monkeypatch.setattr(runtime_lore, "match_lorebook_entries", fake_match_lorebook_entries)
+
+    tested = await TavernRuntime(store).handle_command(
+        RPCommand("lore", ["test", "moon"], "/rp lore test moon"),
+        Event(),
+    )
+
+    assert tested.splitlines() == [
+        "Lorebook test: 1 matched, 1 excluded, tokens: 1",
+        "matched:",
+        f"  + Moon: {expected_reason} | position=before_char",
+        "excluded sample:",
+        f"  - Tide: {expected_reason} | position=after_char",
+        "debug: /rp lore debug",
+    ]
+    assert store.list_lorebook_entries(lorebook_id) == stored_before
 
 
 @pytest.mark.asyncio
