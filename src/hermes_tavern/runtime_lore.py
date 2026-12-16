@@ -14,7 +14,12 @@ from hermes_tavern.identity import session_key_from_event
 from hermes_tavern.import_policy import resolve_import_path
 from hermes_tavern.importers.lorebooks import import_lorebook_file
 from hermes_tavern.importers.presets import coerce_legacy_enabled
-from hermes_tavern.lorebook import display_lore_position, match_lorebook_entries, stored_flag_is_false
+from hermes_tavern.lorebook import (
+    display_lore_position,
+    match_lorebook_entries,
+    regex_key_rejection_reason,
+    stored_flag_is_false,
+)
 from hermes_tavern.runtime_utils import mobile_preview
 
 
@@ -456,6 +461,30 @@ def lore_test(runtime: Any, command: RPCommand, event: Any) -> str:
     return "\n".join(lines)
 
 
+def _lore_debug_regex_rejection(
+    keys: list[str],
+    secondary: list[str],
+    *,
+    enabled: bool,
+    constant: bool,
+    regex: bool,
+    selective_off: bool,
+) -> str | None:
+    """Return the first bounded regex rejection reason without compiling user keys."""
+    if not enabled or constant or not regex or not keys:
+        return None
+    for key in keys:
+        reason = regex_key_rejection_reason(key)
+        if reason is not None:
+            return reason
+    if secondary and not selective_off:
+        for key in secondary:
+            reason = regex_key_rejection_reason(key)
+            if reason is not None:
+                return reason
+    return None
+
+
 def lore_debug(runtime: Any, event: Any) -> str:
     session = runtime.store.get_active_session(session_key_from_event(event))
     if session is None:
@@ -474,14 +503,18 @@ def lore_debug(runtime: Any, event: Any) -> str:
     for entry in entries:
         keys = _safe_lore_keys(entry.get("keys_json"))
         secondary = _safe_lore_keys(entry.get("secondary_keys_json"))
-        state = "enabled" if _as_status_bool(entry.get("enabled")) else "disabled"
+        is_enabled = _as_status_bool(entry.get("enabled"))
+        state = "enabled" if is_enabled else "disabled"
         order = _display_insertion_order(entry.get("insertion_order"))
         raw_position = display_lore_position(entry.get("position"))
         display = mobile_preview(raw_position, len(raw_position)) or "before_char"
+        is_constant = _as_status_bool(entry.get("constant"))
+        is_regex = _as_status_bool(entry.get("regex"))
+        selective_off = stored_flag_is_false(entry.get("raw_json"), "selective")
         flags = []
-        if _as_status_bool(entry.get("constant")):
+        if is_constant:
             flags.append("constant")
-        if _as_status_bool(entry.get("regex")):
+        if is_regex:
             flags.append("regex")
         flag_text = f" [{', '.join(flags)}]" if flags else ""
         raw_title = str(entry.get("title") or "")
@@ -492,11 +525,22 @@ def lore_debug(runtime: Any, event: Any) -> str:
             line += f", ... (+{len(keys) - 3} keys)"
         if secondary:
             line += f", secondary={len(secondary)}"
-            if stored_flag_is_false(entry.get("raw_json"), "selective"):
+            if selective_off:
                 line += ", secondary-filter=off"
             displayed_secondary = _preview_lore_keys(secondary)
             line += f", secondary-keys={displayed_secondary}"
             if len(secondary) > 3:
                 line += f", ... (+{len(secondary) - 3} secondary keys)"
-        lines.append(f"{line}, order={order}, position={display}")
+        line += f", order={order}, position={display}"
+        rejection = _lore_debug_regex_rejection(
+            keys,
+            secondary,
+            enabled=is_enabled,
+            constant=is_constant,
+            regex=is_regex,
+            selective_off=selective_off,
+        )
+        if rejection is not None:
+            line += f", {rejection}"
+        lines.append(line)
     return "\n".join(lines)

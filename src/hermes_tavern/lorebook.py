@@ -46,6 +46,15 @@ def display_lore_position(value: object) -> str:
     return "before_char"
 
 
+def regex_key_rejection_reason(key: str) -> str | None:
+    """Return the bounded complexity rejection reason for a regex key, if any."""
+    if len(key) > _MAX_REGEX_KEY_LENGTH:
+        return "regex rejected: pattern too long"
+    if _NESTED_QUANTIFIER_RE.search(key):
+        return "regex rejected: nested quantifier"
+    return None
+
+
 def match_lorebook_entries(
     entries: list[dict[str, Any]],
     text: str,
@@ -202,10 +211,9 @@ def _any_key_matches(
     matched_key: str | None = None
     for key in keys:
         if regex:
-            if len(key) > _MAX_REGEX_KEY_LENGTH:
-                return False, "regex rejected: pattern too long"
-            if _NESTED_QUANTIFIER_RE.search(key):
-                return False, "regex rejected: nested quantifier"
+            rejection = regex_key_rejection_reason(key)
+            if rejection is not None:
+                return False, rejection
             try:
                 found = re.search(key, haystack, flags=re.IGNORECASE)
             except (re.error, OverflowError, RecursionError, ValueError) as exc:

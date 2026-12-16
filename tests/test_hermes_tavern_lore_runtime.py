@@ -2559,3 +2559,265 @@ async def test_lore_runtime_inspect_numeric_suffix_prefers_prefix_then_exact_nam
     assert f"Lorebook: Ledger 1984 ({fallback_id[:8]})" in fallback
     assert "showing entries 1-5 of 6 (page 1/2)" in fallback
     assert no_fuzzy_match == "Lorebook not found: Ledger"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    (
+        "keys",
+        "secondary_keys",
+        "enabled",
+        "constant",
+        "regex",
+        "raw",
+        "expected_rejection",
+        "expected_fragments",
+    ),
+    [
+        pytest.param(
+            ("a" * 256,),
+            (),
+            True,
+            False,
+            True,
+            {},
+            None,
+            (f"keys=['{'a' * 256}']", "enabled [regex]"),
+            id="max-length-256-allowed",
+        ),
+        pytest.param(
+            ("a" * 257,),
+            (),
+            True,
+            False,
+            True,
+            {},
+            "regex rejected: pattern too long",
+            (f"keys=['{'a' * 257}']", "enabled [regex]"),
+            id="over-length-257-rejected",
+        ),
+        pytest.param(
+            ("moon\r\n" + " " * 252,),
+            (),
+            True,
+            False,
+            True,
+            {},
+            "regex rejected: pattern too long",
+            ("keys=['moon']", "enabled [regex]"),
+            id="original-unfolded-length-over-256-rejected",
+        ),
+        pytest.param(
+            ("(a+)+",),
+            (),
+            True,
+            False,
+            True,
+            {},
+            "regex rejected: nested quantifier",
+            ("keys=['(a+)+']", "enabled [regex]"),
+            id="nested-quantifier-rejected",
+        ),
+        pytest.param(
+            ("(" + "a+" * 129 + ")+",),
+            (),
+            True,
+            False,
+            True,
+            {},
+            "regex rejected: pattern too long",
+            ("enabled [regex]",),
+            id="length-priority-over-nested-quantifier",
+        ),
+        pytest.param(
+            ("one", "two", "three", "(a+)+"),
+            (),
+            True,
+            False,
+            True,
+            {},
+            "regex rejected: nested quantifier",
+            ("keys=['one', 'two', 'three'], ... (+1 keys)",),
+            id="fourth-primary-key-inspected-preserving-preview",
+        ),
+        pytest.param(
+            ("moon",),
+            ("s1", "s2", "s3", "b" * 257),
+            True,
+            False,
+            True,
+            {},
+            "regex rejected: pattern too long",
+            ("secondary=4, secondary-keys=['s1', 's2', 's3'], ... (+1 secondary keys)",),
+            id="fourth-secondary-key-inspected-preserving-preview",
+        ),
+        pytest.param(
+            ("moon",),
+            ("(a+)+",),
+            True,
+            False,
+            True,
+            {},
+            "regex rejected: nested quantifier",
+            ("secondary=1, secondary-keys=['(a+)+']",),
+            id="secondary-nested-quantifier-rejected",
+        ),
+        pytest.param(
+            ("a" * 257,),
+            ("(a+)+",),
+            True,
+            False,
+            True,
+            {},
+            "regex rejected: pattern too long",
+            ("secondary=1, secondary-keys=['(a+)+']",),
+            id="primary-rejection-precedes-secondary",
+        ),
+        pytest.param(
+            ("(a+)+", "a" * 257),
+            (),
+            True,
+            False,
+            True,
+            {},
+            "regex rejected: nested quantifier",
+            ("keys=['(a+)+',",),
+            id="first-primary-rejection-wins",
+        ),
+        pytest.param(
+            ("moon",),
+            ("(a+)+", "b" * 257),
+            True,
+            False,
+            True,
+            {"selective": False},
+            None,
+            ("secondary=2, secondary-filter=off, secondary-keys=['(a+)+',",),
+            id="selective-false-skips-secondary-rejection",
+        ),
+        pytest.param(
+            ("(a+)+",),
+            ("b" * 257,),
+            False,
+            False,
+            True,
+            {},
+            None,
+            ("disabled [regex]",),
+            id="disabled-entry-not-rejected",
+        ),
+        pytest.param(
+            ("(a+)+",),
+            ("b" * 257,),
+            True,
+            True,
+            True,
+            {},
+            None,
+            ("enabled [constant, regex]",),
+            id="constant-entry-not-rejected",
+        ),
+        pytest.param(
+            ("(a+)+", "a" * 257),
+            ("(b+)+",),
+            True,
+            False,
+            False,
+            {},
+            None,
+            ("enabled, keys=['(a+)+',",),
+            id="plain-non-regex-entry-not-rejected",
+        ),
+        pytest.param(
+            (r"\bmoon(s)?\b",),
+            (r"night\s+watch",),
+            True,
+            False,
+            True,
+            {},
+            None,
+            ("enabled [regex]", "secondary=1"),
+            id="valid-regex-not-rejected",
+        ),
+        pytest.param(
+            ("[unclosed", "[z-\n]"),
+            ("a{99999999999999999999}",),
+            True,
+            False,
+            True,
+            {},
+            None,
+            ("enabled [regex]", "keys=['[unclosed', '[z- ]']"),
+            id="syntax-error-regex-not-executed-or-rejected",
+        ),
+    ],
+)
+async def test_lore_debug_reports_bounded_regex_rejection_reasons(
+    tmp_path,
+    monkeypatch,
+    keys,
+    secondary_keys,
+    enabled,
+    constant,
+    regex,
+    raw,
+    expected_rejection,
+    expected_fragments,
+):
+    import re
+
+    store = TavernStore(tmp_path / "tavern.sqlite3")
+    session_key = "telegram:chat:chat-1:thread:main:user:user-1"
+    store.start_session(session_key)
+    body_sentinel = "SECRET_LORE_BODY_SENTINEL_NEVER_SHOW"
+    entry = ImportedLorebookEntry(
+        id="entry-1",
+        title="EntryOne",
+        content=body_sentinel,
+        keys=keys,
+        secondary_keys=secondary_keys,
+        enabled=enabled,
+        constant=constant,
+        regex=regex,
+        raw=raw,
+    )
+    lorebook_id = store.save_lorebook(
+        ImportedLorebook(name="Atlas", source="test", raw={"name": "Atlas"}, entries=(entry,), id="atlas")
+    )
+    store.set_session_lorebook(session_key, lorebook_id)
+    lorebook_before = store.get_lorebook(lorebook_id)
+    entries_before = store.list_lorebook_entries(lorebook_id)
+    session_before = store.get_active_session(session_key)
+
+    def forbid_regex_exec(*args, **kwargs):
+        raise AssertionError("lore_debug must never compile or execute user regexes")
+
+    runtime = TavernRuntime(store)
+    with monkeypatch.context() as mp:
+        mp.setattr(re, "search", forbid_regex_exec)
+        mp.setattr(re, "compile", forbid_regex_exec)
+        debug = await runtime.handle_command(RPCommand("lore", ["debug"], "/rp lore debug"), Event())
+    inspect_out = await runtime.handle_command(
+        RPCommand("lore", ["inspect", lorebook_id], f"/rp lore inspect {lorebook_id}"), Event()
+    )
+
+    lines = debug.splitlines()
+    assert len(lines) == 3
+    detail_line = lines[2]
+    assert detail_line.startswith("  - EntryOne: ")
+    for fragment in expected_fragments:
+        assert fragment in detail_line
+    if expected_rejection is None:
+        assert "regex rejected" not in debug
+        assert "regex error" not in debug
+        assert detail_line.endswith(", order=0, position=before_char")
+    else:
+        assert detail_line.endswith(f", order=0, position=before_char, {expected_rejection}")
+        assert "regex error" not in debug
+
+    assert body_sentinel not in debug
+    assert "regex rejected" not in inspect_out
+    assert "regex error" not in inspect_out
+    assert store.get_lorebook(lorebook_id) == lorebook_before
+    assert store.list_lorebook_entries(lorebook_id) == entries_before
+    assert store.get_active_session(session_key) == session_before
