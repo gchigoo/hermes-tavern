@@ -3360,3 +3360,150 @@ async def test_lore_debug_regex_rejection_reason_precedence(
         assert "regex error" not in debug
         if not expected_rejection.startswith("regex "):
             assert "regex rejected" not in debug
+
+
+_INVALID_NESTED_SECONDARY = ("moon", ["moon"])
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    (
+        "keys",
+        "regex",
+        "enabled",
+        "constant",
+        "content",
+        "probability",
+        "raw",
+        "matcher_matched",
+        "matcher_reason",
+        "state_fragment",
+    ),
+    [
+        pytest.param(
+            ("moon",), False, True, False, _LORE_DEBUG_LEAK, 1.0, {},
+            False, "invalid key nesting",
+            "enabled, keys=['moon']",
+            id="literal-primary",
+        ),
+        pytest.param(
+            (), True, True, False, _LORE_DEBUG_LEAK, 1.0, {},
+            False, "invalid key nesting",
+            "enabled [regex], keys=[]",
+            id="empty-primary",
+        ),
+        pytest.param(
+            ("moon",), False, True, False, _LORE_DEBUG_LEAK, 1.0, {"selective": False},
+            True, "key match: moon",
+            "enabled, keys=['moon']",
+            id="selective-off",
+        ),
+        pytest.param(
+            ("moon",), False, False, False, _LORE_DEBUG_LEAK, 1.0, {},
+            False, "disabled",
+            "disabled, keys=['moon']",
+            id="disabled",
+        ),
+        pytest.param(
+            ("moon",), False, True, True, _LORE_DEBUG_LEAK, 1.0, {},
+            True, "constant",
+            "enabled [constant], keys=['moon']",
+            id="constant",
+        ),
+        pytest.param(
+            ("moon",), False, True, False, " \n\t ", 1.0, {},
+            False, "empty content",
+            "enabled, keys=['moon']",
+            id="blank",
+        ),
+        pytest.param(
+            ("moon",), False, True, False, _LORE_DEBUG_LEAK, 0.0, {},
+            False, "probability=0",
+            "enabled, keys=['moon']",
+            id="probability-zero",
+        ),
+    ],
+)
+async def test_lore_debug_invalid_secondary_nesting_matches_literal_and_empty_primary(
+    tmp_path,
+    monkeypatch,
+    keys,
+    regex,
+    enabled,
+    constant,
+    content,
+    probability,
+    raw,
+    matcher_matched,
+    matcher_reason,
+    state_fragment,
+):
+    """Literal and empty primaries share the matcher's invalid-nesting rejection without regex scans."""
+    import re
+
+    store = TavernStore(tmp_path / "tavern.sqlite3")
+    session_key = "telegram:chat:chat-1:thread:main:user:user-1"
+    store.start_session(session_key)
+    entry = ImportedLorebookEntry(
+        id="entry-1",
+        title="EntryOne",
+        content=content,
+        keys=keys,
+        secondary_keys=_INVALID_NESTED_SECONDARY,
+        enabled=enabled,
+        constant=constant,
+        regex=regex,
+        probability=probability,
+        raw={"hidden_body": _LORE_DEBUG_LEAK, **raw},
+    )
+    lorebook_id = store.save_lorebook(
+        ImportedLorebook(name="Atlas", source="test", raw={"name": "Atlas"}, entries=(entry,), id="atlas")
+    )
+    store.set_session_lorebook(session_key, lorebook_id)
+    lorebook_before = store.get_lorebook(lorebook_id)
+    entries_before = store.list_lorebook_entries(lorebook_id)
+    session_before = store.get_active_session(session_key)
+    runtime = TavernRuntime(store)
+    scanned: list[str] = []
+    real_reason = runtime_lore.regex_key_rejection_reason
+
+    def spy_reason(key: str):
+        scanned.append(key)
+        return real_reason(key)
+
+    def forbid_regex_exec(*args, **kwargs):
+        raise AssertionError("invalid secondary nesting must not compile or execute regexes")
+
+    with monkeypatch.context() as mp:
+        mp.setattr(runtime_lore, "regex_key_rejection_reason", spy_reason)
+        mp.setattr(match_lorebook_entries.__module__ + ".regex_key_rejection_reason", spy_reason)
+        mp.setattr(re, "search", forbid_regex_exec)
+        mp.setattr(re, "compile", forbid_regex_exec)
+        debug = await runtime.handle_command(RPCommand("lore", ["debug"], "/rp lore debug"), Event())
+        matched = match_lorebook_entries(entries_before, "The moon rises.")
+
+    lines = debug.splitlines()
+    assert len(lines) == 3
+    detail = lines[2]
+    assert detail.startswith("  - EntryOne: ")
+    assert state_fragment in detail
+    assert "secondary=" not in detail
+    assert "secondary-filter=off" not in detail
+    assert _LORE_DEBUG_LEAK not in debug
+    assert "regex rejected" not in debug
+    assert "regex error" not in debug
+    if matcher_reason == "invalid key nesting":
+        assert detail.endswith(f", order=0, position=before_char, {matcher_reason}")
+    else:
+        assert detail.endswith(", order=0, position=before_char")
+        assert "invalid key nesting" not in debug
+    if matcher_matched:
+        assert [item.reason for item in matched.matches] == [matcher_reason]
+        assert matched.excluded == ()
+    else:
+        assert matched.matches == ()
+        assert [item.reason for item in matched.excluded] == [matcher_reason]
+    assert scanned == []
+    assert store.get_lorebook(lorebook_id) == lorebook_before
+    assert store.list_lorebook_entries(lorebook_id) == entries_before
+    assert store.get_active_session(session_key) == session_before

@@ -1988,3 +1988,125 @@ def test_lorebook_matcher_regex_rejection_follows_activation_eligibility(
     assert _LORE_BODY not in result.excluded[0].reason
     assert _LORE_BODY not in "\n".join(result.debug)
     assert "regex error" not in result.excluded[0].reason
+
+
+_INVALID_NESTED_SECONDARY = ["moon", ["moon"]]
+
+
+@pytest.mark.parametrize(
+    (
+        "keys",
+        "regex",
+        "enabled",
+        "constant",
+        "content",
+        "probability",
+        "raw_json",
+        "matched",
+        "expected_reason",
+    ),
+    [
+        pytest.param(
+            ["moon"], 0, 1, 0, _LORE_BODY, 1, None,
+            False, "invalid key nesting",
+            id="literal-primary",
+        ),
+        pytest.param(
+            [], 1, 1, 0, _LORE_BODY, 1, None,
+            False, "invalid key nesting",
+            id="empty-primary",
+        ),
+        pytest.param(
+            ["moon"], 0, 1, 0, _LORE_BODY, 1, {"selective": False},
+            True, "key match: moon",
+            id="selective-off",
+        ),
+        pytest.param(
+            ["moon"], 0, 0, 0, _LORE_BODY, 1, None,
+            False, "disabled",
+            id="disabled",
+        ),
+        pytest.param(
+            ["moon"], 0, 1, 1, _LORE_BODY, 1, None,
+            True, "constant",
+            id="constant",
+        ),
+        pytest.param(
+            ["moon"], 0, 1, 0, " \n\t ", 1, None,
+            False, "empty content",
+            id="blank",
+        ),
+        pytest.param(
+            ["moon"], 0, 1, 0, _LORE_BODY, 0, None,
+            False, "probability=0",
+            id="probability-zero",
+        ),
+    ],
+)
+def test_lorebook_invalid_secondary_nesting_for_literal_and_empty_primary(
+    monkeypatch,
+    keys,
+    regex,
+    enabled,
+    constant,
+    content,
+    probability,
+    raw_json,
+    matched,
+    expected_reason,
+):
+    """Invalid nested secondaries reject before regex scans, including literal and empty primaries."""
+    import re
+
+    from plugins.hermes_tavern.lorebook import regex_key_rejection_reason
+
+    scanned: list[str] = []
+    searched: list[str] = []
+    real_search = re.search
+
+    def spy_reason(key: str) -> str | None:
+        scanned.append(key)
+        return regex_key_rejection_reason(key)
+
+    def spy_search(pattern, string, flags=0):
+        searched.append(pattern)
+        return real_search(pattern, string, flags)
+
+    def forbid_compile(*args, **kwargs):
+        raise AssertionError("invalid secondary nesting must not compile user regexes")
+
+    row = {
+        "id": "nest",
+        "title": "Nest",
+        "content": content,
+        "enabled": enabled,
+        "constant": constant,
+        "regex": regex,
+        "probability": probability,
+        "keys_json": json.dumps(keys),
+        "secondary_keys_json": json.dumps(_INVALID_NESTED_SECONDARY),
+    }
+    if raw_json is not None:
+        row["raw_json"] = raw_json
+
+    monkeypatch.setattr("plugins.hermes_tavern.lorebook.regex_key_rejection_reason", spy_reason)
+    monkeypatch.setattr("plugins.hermes_tavern.lorebook.re.search", spy_search)
+    monkeypatch.setattr("plugins.hermes_tavern.lorebook.re.compile", forbid_compile)
+
+    result = match_lorebook_entries([row], "The moon rises.")
+
+    if matched:
+        assert [(item.entry_id, item.reason) for item in result.matches] == [("nest", expected_reason)]
+        assert result.excluded == ()
+        assert result.debug == (f"matched Nest: {expected_reason}",)
+        assert [module.content for module in modules_from_lore_matches(result)] == [content]
+    else:
+        assert result.matches == ()
+        assert modules_from_lore_matches(result) == []
+        assert [(item.entry_id, item.reason) for item in result.excluded] == [("nest", expected_reason)]
+        assert result.debug == (f"excluded Nest: {expected_reason}",)
+    assert scanned == []
+    assert searched == []
+    assert "regex error" not in expected_reason
+    assert _LORE_BODY not in expected_reason
+    assert _LORE_BODY not in "\n".join(result.debug)

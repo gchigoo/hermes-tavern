@@ -582,10 +582,8 @@ def lore_debug(runtime: Any, event: Any) -> str:
             and not selective_off
             and is_enabled
             and not is_constant
-            and is_regex
-            and keys
         ):
-            # 激活的无效次级过滤先于主正则诊断拒绝，且不扫描键。
+            # 激活的无效次级过滤先于主键诊断拒绝，且不扫描键。
             rejection = "invalid key nesting"
         else:
             rejection = _lore_debug_regex_rejection(
