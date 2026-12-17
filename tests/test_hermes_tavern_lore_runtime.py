@@ -3101,3 +3101,226 @@ async def test_lore_runtime_selective_false_skips_executable_secondary_regex_acr
     assert store.get_lorebook(lorebook_id) == lorebook_before
     assert store.list_lorebook_entries(lorebook_id) == entries_before
     assert store.get_active_session(session_key) == session_before
+
+
+_LORE_DEBUG_LEAK = "SECRET_LORE_BODY_SENTINEL_NEVER_SHOW"
+
+
+async def _probe_lore_debug_regex_gate(
+    tmp_path,
+    monkeypatch,
+    *,
+    content,
+    probability,
+    raw,
+    keys,
+    secondary_keys,
+):
+    """Run lore debug and return the detail line plus keys scanned for rejection."""
+    import re
+
+    store = TavernStore(tmp_path / "tavern.sqlite3")
+    session_key = "telegram:chat:chat-1:thread:main:user:user-1"
+    store.start_session(session_key)
+    entry = ImportedLorebookEntry(
+        id="entry-1",
+        title="EntryOne",
+        content=content,
+        keys=keys,
+        secondary_keys=secondary_keys,
+        enabled=True,
+        constant=False,
+        regex=True,
+        probability=probability,
+        raw={"hidden_body": _LORE_DEBUG_LEAK, **raw},
+    )
+    lorebook_id = store.save_lorebook(
+        ImportedLorebook(name="Atlas", source="test", raw={"name": "Atlas"}, entries=(entry,), id="atlas")
+    )
+    store.set_session_lorebook(session_key, lorebook_id)
+    lorebook_before = store.get_lorebook(lorebook_id)
+    entries_before = store.list_lorebook_entries(lorebook_id)
+    session_before = store.get_active_session(session_key)
+    runtime = TavernRuntime(store)
+    scanned: list[str] = []
+    real_reason = runtime_lore.regex_key_rejection_reason
+
+    def spy_reason(key: str):
+        scanned.append(key)
+        return real_reason(key)
+
+    def forbid_regex_exec(*args, **kwargs):
+        raise AssertionError("lore_debug must never compile or execute user regexes")
+
+    with monkeypatch.context() as mp:
+        mp.setattr(runtime_lore, "regex_key_rejection_reason", spy_reason)
+        mp.setattr(re, "search", forbid_regex_exec)
+        mp.setattr(re, "compile", forbid_regex_exec)
+        debug = await runtime.handle_command(RPCommand("lore", ["debug"], "/rp lore debug"), Event())
+
+    lines = debug.splitlines()
+    assert len(lines) == 3
+    detail = lines[2]
+    assert detail.startswith("  - EntryOne: ")
+    assert "enabled [regex]" in detail
+    assert _LORE_DEBUG_LEAK not in debug
+    if content.strip():
+        assert content.strip() not in debug
+    assert "regex error" not in debug
+    assert store.get_lorebook(lorebook_id) == lorebook_before
+    assert store.list_lorebook_entries(lorebook_id) == entries_before
+    assert store.get_active_session(session_key) == session_before
+    return detail, tuple(scanned), debug
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("key_position", ("primary", "secondary"))
+@pytest.mark.parametrize(
+    ("pattern", "regex_reason"),
+    [
+        pytest.param("(a+)+", "regex rejected: nested quantifier", id="nested"),
+        pytest.param("b" * 257, "regex rejected: pattern too long", id="overlong"),
+    ],
+)
+@pytest.mark.parametrize(
+    ("content", "probability", "raw", "eligible"),
+    [
+        pytest.param("", 1.0, {}, False, id="blank-content"),
+        pytest.param(" \n\t ", 1.0, {}, False, id="whitespace-content"),
+        pytest.param(_LORE_DEBUG_LEAK, 0.0, {}, False, id="zero-probability"),
+        pytest.param(_LORE_DEBUG_LEAK, -0.25, {}, False, id="negative-probability"),
+        pytest.param(_LORE_DEBUG_LEAK, 0.0, {"useProbability": False}, True, id="zero-use-probability-false"),
+        pytest.param(_LORE_DEBUG_LEAK, 0.4, {}, True, id="positive-probability"),
+        pytest.param(_LORE_DEBUG_LEAK, 1.0, {"useProbability": False}, True, id="certain-use-probability-false"),
+    ],
+)
+async def test_lore_debug_regex_rejection_follows_activation_eligibility(
+    tmp_path,
+    monkeypatch,
+    key_position,
+    pattern,
+    regex_reason,
+    content,
+    probability,
+    raw,
+    eligible,
+):
+    """Ineligible rows skip key scans; eligible rows still report the regex reason."""
+    if key_position == "primary":
+        keys = (pattern,)
+        secondary_keys = ()
+        expected_scanned = (pattern,) if eligible else ()
+    else:
+        keys = ("moon",)
+        secondary_keys = (pattern,)
+        expected_scanned = ("moon", pattern) if eligible else ()
+    detail, scanned, debug = await _probe_lore_debug_regex_gate(
+        tmp_path,
+        monkeypatch,
+        content=content,
+        probability=probability,
+        raw=raw,
+        keys=keys,
+        secondary_keys=secondary_keys,
+    )
+    assert scanned == expected_scanned
+    if eligible:
+        assert detail.endswith(f", order=0, position=before_char, {regex_reason}")
+    else:
+        assert detail.endswith(", order=0, position=before_char")
+        assert "regex rejected" not in debug
+    if key_position == "primary":
+        assert "secondary=" not in detail
+    else:
+        assert "secondary=1" in detail
+        assert "secondary-filter=off" not in detail
+        assert "keys=['moon']" in detail
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("content", "probability", "raw", "keys", "secondary_keys", "expected_rejection", "expected_scanned", "selective_off"),
+    [
+        pytest.param(
+            _LORE_DEBUG_LEAK, 1.0, {},
+            ("(a+)+",), ("b" * 257,),
+            "regex rejected: nested quantifier", ("(a+)+",), False,
+            id="primary-nested-precedes-secondary-overlong",
+        ),
+        pytest.param(
+            _LORE_DEBUG_LEAK, 0.5, {},
+            ("a" * 257,), ("(b+)+",),
+            "regex rejected: pattern too long", ("a" * 257,), False,
+            id="primary-overlong-precedes-secondary-nested",
+        ),
+        pytest.param(
+            _LORE_DEBUG_LEAK, 0.0, {"useProbability": False},
+            ("(a+)+", "c" * 257), ("(b+)+",),
+            "regex rejected: nested quantifier", ("(a+)+",), False,
+            id="disabled-roll-keeps-first-primary-rejection",
+        ),
+        pytest.param(
+            "", 0.0, {},
+            ("(a+)+",), ("b" * 257,),
+            None, (), False,
+            id="blank-and-zero-precede-regex-scan",
+        ),
+        pytest.param(
+            " \n\t ", 0.0, {"useProbability": True},
+            ("a" * 257,), ("(b+)+",),
+            None, (), False,
+            id="whitespace-precedes-regex-scan",
+        ),
+        pytest.param(
+            _LORE_DEBUG_LEAK, 0.0, {"selective": False, "useProbability": False},
+            ("moon",), ("(a+)+", "d" * 257),
+            None, ("moon",), True,
+            id="disabled-roll-preserves-selective-false",
+        ),
+        pytest.param(
+            _LORE_DEBUG_LEAK, 0.25, {"selective": False},
+            ("moon",), ("(a+)+",),
+            None, ("moon",), True,
+            id="positive-probability-preserves-selective-false",
+        ),
+        pytest.param(
+            _LORE_DEBUG_LEAK, 0.0, {"selective": False, "useProbability": False},
+            ("(a+)+",), ("b" * 257,),
+            "regex rejected: nested quantifier", ("(a+)+",), True,
+            id="disabled-roll-still-reports-primary-when-selective-off",
+        ),
+    ],
+)
+async def test_lore_debug_regex_rejection_reason_precedence(
+    tmp_path,
+    monkeypatch,
+    content,
+    probability,
+    raw,
+    keys,
+    secondary_keys,
+    expected_rejection,
+    expected_scanned,
+    selective_off,
+):
+    """Eligibility wins over regex reasons; primary wins over secondary; selective stays off."""
+    detail, scanned, debug = await _probe_lore_debug_regex_gate(
+        tmp_path,
+        monkeypatch,
+        content=content,
+        probability=probability,
+        raw=raw,
+        keys=keys,
+        secondary_keys=secondary_keys,
+    )
+    assert scanned == expected_scanned
+    if selective_off:
+        assert "secondary-filter=off" in detail
+    else:
+        assert "secondary-filter=off" not in detail
+    if expected_rejection is None:
+        assert detail.endswith(", order=0, position=before_char")
+        assert "regex rejected" not in debug
+    else:
+        assert detail.endswith(f", order=0, position=before_char, {expected_rejection}")
+        assert "regex error" not in debug

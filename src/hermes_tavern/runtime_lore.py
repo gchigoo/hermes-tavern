@@ -16,6 +16,7 @@ from hermes_tavern.importers.lorebooks import import_lorebook_file
 from hermes_tavern.importers.presets import coerce_legacy_enabled
 from hermes_tavern.lorebook import (
     display_lore_position,
+    effective_lore_probability,
     match_lorebook_entries,
     regex_key_rejection_reason,
     stored_flag_is_false,
@@ -533,14 +534,19 @@ def lore_debug(runtime: Any, event: Any) -> str:
             if len(secondary) > 3:
                 line += f", ... (+{len(secondary) - 3} secondary keys)"
         line += f", order={order}, position={display}"
-        rejection = _lore_debug_regex_rejection(
-            keys,
-            secondary,
-            enabled=is_enabled,
-            constant=is_constant,
-            regex=is_regex,
-            selective_off=selective_off,
-        )
+        # 空正文或有效概率<=0 时与匹配器一致，在扫描激活键之前短路。
+        content = str(entry.get("content") or "")
+        if not content.strip() or effective_lore_probability(entry) <= 0:
+            rejection = None
+        else:
+            rejection = _lore_debug_regex_rejection(
+                keys,
+                secondary,
+                enabled=is_enabled,
+                constant=is_constant,
+                regex=is_regex,
+                selective_off=selective_off,
+            )
         if rejection is not None:
             line += f", {rejection}"
         lines.append(line)

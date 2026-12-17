@@ -55,6 +55,20 @@ def regex_key_rejection_reason(key: str) -> str | None:
     return None
 
 
+def effective_lore_probability(row: dict[str, Any]) -> float:
+    """Return the activation probability for one lore row.
+
+    ``_float`` still supplies the default for missing, non-numeric, and
+    non-finite chances. A stored chance below 1 is ignored only when
+    ``useProbability`` is exactly false.
+    """
+    probability = _float(row.get("probability"), 1.0)
+    # Earlier imports stored the chance even when the world-info roll was off.
+    if probability < 1 and stored_flag_is_false(row.get("raw_json"), "useProbability"):
+        probability = 1.0
+    return probability
+
+
 def match_lorebook_entries(
     entries: list[dict[str, Any]],
     text: str,
@@ -89,10 +103,7 @@ def match_lorebook_entries(
         if not content.strip():
             excluded.append(LoreMatch(entry_id, title, False, "empty content", position=position))
             continue
-        probability = _float(row.get("probability"), 1.0)
-        # Earlier imports stored the chance even when the world-info roll was off.
-        if probability < 1 and stored_flag_is_false(row.get("raw_json"), "useProbability"):
-            probability = 1.0
+        probability = effective_lore_probability(row)
         if probability <= 0:
             excluded.append(LoreMatch(entry_id, title, False, "probability=0", position=position))
             continue

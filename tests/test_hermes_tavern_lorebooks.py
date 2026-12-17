@@ -13,7 +13,11 @@ from plugins.hermes_tavern.importers.lorebooks import (
     import_lorebook_file,
 )
 from plugins.hermes_tavern.importers.cards import parse_character_card
-from plugins.hermes_tavern.lorebook import match_lorebook_entries, modules_from_lore_matches
+from plugins.hermes_tavern.lorebook import (
+    effective_lore_probability,
+    match_lorebook_entries,
+    modules_from_lore_matches,
+)
 
 
 def _v3_card_with_character_book(entries: dict | None = None) -> dict:
@@ -1827,3 +1831,155 @@ def test_lorebook_regex_first_matching_key_names_reason(keys, first_key):
     ]
     assert [module.content for module in modules] == ["Ordered lore"]
     assert not result.excluded
+
+
+_LORE_BODY = "SECRET_LORE_BODY_SENTINEL_NEVER_SHOW"
+_NESTED_KEY = "(a+)+"
+_OVERLONG_KEY = "b" * 257
+
+
+@pytest.mark.parametrize(
+    ("row", "expected"),
+    [
+        pytest.param({}, 1.0, id="missing"),
+        pytest.param({"probability": None}, 1.0, id="none"),
+        pytest.param({"probability": "nope"}, 1.0, id="non-numeric"),
+        pytest.param({"probability": float("nan")}, 1.0, id="nan"),
+        pytest.param({"probability": float("inf")}, 1.0, id="infinity"),
+        pytest.param({"probability": float("-inf")}, 1.0, id="negative-infinity"),
+        pytest.param({"probability": 10**400}, 1.0, id="overflow"),
+        pytest.param({"probability": -(10**400)}, 1.0, id="negative-overflow"),
+        pytest.param({"probability": 0}, 0.0, id="zero"),
+        pytest.param({"probability": -0.2}, -0.2, id="negative"),
+        pytest.param({"probability": "0.5"}, 0.5, id="numeric-string"),
+        pytest.param({"probability": 0, "raw_json": {"useProbability": False}}, 1.0, id="dict-flag-false"),
+        pytest.param({"probability": 0, "raw_json": '{"useProbability": false}'}, 1.0, id="json-flag-false"),
+        pytest.param({"probability": 0.4, "raw_json": {"useProbability": False}}, 1.0, id="partial-chance-flag-false"),
+        pytest.param({"probability": 1, "raw_json": {"useProbability": False}}, 1.0, id="certain-flag-false-unchanged"),
+        pytest.param({"probability": 0, "raw_json": {"useProbability": True}}, 0.0, id="flag-true"),
+        pytest.param({"probability": 0, "raw_json": {"useProbability": "false"}}, 0.0, id="string-false"),
+        pytest.param({"probability": 0, "raw_json": {"useProbability": 0}}, 0.0, id="zero-flag"),
+        pytest.param({"probability": 0, "raw_json": "invalid"}, 0.0, id="invalid-json"),
+        pytest.param({"probability": 0, "raw_json": "[]"}, 0.0, id="json-array"),
+        pytest.param({"probability": 0, "raw_json": None}, 0.0, id="null-raw"),
+    ],
+)
+def test_effective_lore_probability_preserves_float_and_use_probability_false(row, expected):
+    """Chance parsing stays on _float, and only boolean false disables the roll."""
+    assert effective_lore_probability(row) == expected
+
+
+@pytest.mark.parametrize(
+    ("content", "probability", "raw_json", "keys", "secondary_keys", "expected_reason", "expected_scanned", "expected_searched"),
+    [
+        pytest.param(
+            "", 0, None, (_NESTED_KEY,), (_OVERLONG_KEY,),
+            "empty content", (), (),
+            id="blank-precedes-zero-probability-and-both-patterns",
+        ),
+        pytest.param(
+            " \n\t ", 1, None, ("moon",), (_NESTED_KEY,),
+            "empty content", (), (),
+            id="whitespace-precedes-secondary-nested",
+        ),
+        pytest.param(
+            _LORE_BODY, 0, None, (_OVERLONG_KEY,), (_NESTED_KEY,),
+            "probability=0", (), (),
+            id="zero-precedes-primary-overlong",
+        ),
+        pytest.param(
+            _LORE_BODY, -0.25, {"useProbability": True}, ("moon",), (_OVERLONG_KEY,),
+            "probability=0", (), (),
+            id="negative-precedes-secondary-overlong",
+        ),
+        pytest.param(
+            _LORE_BODY, 0, {"useProbability": "false"}, (_NESTED_KEY,), (_OVERLONG_KEY,),
+            "probability=0", (), (),
+            id="string-false-does-not-enable-roll-bypass",
+        ),
+        pytest.param(
+            _LORE_BODY, 0, '{"useProbability": false}', (_NESTED_KEY, _OVERLONG_KEY), ("(b+)+",),
+            "regex rejected: nested quantifier", (_NESTED_KEY,), (),
+            id="zero-with-use-probability-false-reports-first-primary",
+        ),
+        pytest.param(
+            _LORE_BODY, 0, '{"useProbability": false}', ("moon",), (_OVERLONG_KEY,),
+            "regex rejected: pattern too long", ("moon", _OVERLONG_KEY), ("moon",),
+            id="zero-with-use-probability-false-reports-secondary-overlong",
+        ),
+        pytest.param(
+            _LORE_BODY, 0.4, None, (_OVERLONG_KEY,), (_NESTED_KEY,),
+            "regex rejected: pattern too long", (_OVERLONG_KEY,), (),
+            id="positive-probability-primary-overlong-precedes-secondary",
+        ),
+        pytest.param(
+            _LORE_BODY, 1, {"useProbability": False}, ("moon",), (_NESTED_KEY,),
+            "regex rejected: nested quantifier", ("moon", _NESTED_KEY), ("moon",),
+            id="positive-probability-reports-secondary-nested",
+        ),
+        pytest.param(
+            _LORE_BODY, 10**400, None, (_NESTED_KEY,), (),
+            "regex rejected: nested quantifier", (_NESTED_KEY,), (),
+            id="overflow-probability-still-uses-float-default",
+        ),
+    ],
+)
+def test_lorebook_matcher_regex_rejection_follows_activation_eligibility(
+    monkeypatch,
+    content,
+    probability,
+    raw_json,
+    keys,
+    secondary_keys,
+    expected_reason,
+    expected_scanned,
+    expected_searched,
+):
+    """Blank content and a non-positive chance are decided before any key scan."""
+    import re
+
+    from plugins.hermes_tavern.lorebook import regex_key_rejection_reason
+
+    scanned: list[str] = []
+    searched: list[str] = []
+    real_search = re.search
+
+    def spy_reason(key: str) -> str | None:
+        scanned.append(key)
+        return regex_key_rejection_reason(key)
+
+    def spy_search(pattern, string, flags=0):
+        searched.append(pattern)
+        return real_search(pattern, string, flags)
+
+    row = {
+        "id": "gate",
+        "title": "Gate",
+        "content": content,
+        "enabled": 1,
+        "regex": 1,
+        "probability": probability,
+        "keys_json": json.dumps(list(keys)),
+        "secondary_keys_json": json.dumps(list(secondary_keys)),
+    }
+    if raw_json is not None:
+        row["raw_json"] = raw_json
+
+    def forbid_compile(*args, **kwargs):
+        raise AssertionError("match must not compile user regexes for these rows")
+
+    monkeypatch.setattr("plugins.hermes_tavern.lorebook.regex_key_rejection_reason", spy_reason)
+    monkeypatch.setattr("plugins.hermes_tavern.lorebook.re.search", spy_search)
+    monkeypatch.setattr("plugins.hermes_tavern.lorebook.re.compile", forbid_compile)
+
+    result = match_lorebook_entries([row], "moon")
+
+    assert not result.matches
+    assert modules_from_lore_matches(result) == []
+    assert [(item.entry_id, item.reason) for item in result.excluded] == [("gate", expected_reason)]
+    assert result.debug == (f"excluded Gate: {expected_reason}",)
+    assert scanned == list(expected_scanned)
+    assert searched == list(expected_searched)
+    assert _LORE_BODY not in result.excluded[0].reason
+    assert _LORE_BODY not in "\n".join(result.debug)
+    assert "regex error" not in result.excluded[0].reason
