@@ -3668,3 +3668,105 @@ async def test_lore_runtime_selective_false_valid_regex_primary_ignores_nested_s
     assert store.get_lorebook(lorebook_id) == lorebook_before
     assert store.list_lorebook_entries(lorebook_id) == entries_before
     assert store.get_active_session(session_key) == session_before
+
+
+@pytest.mark.asyncio
+async def test_lore_runtime_selective_on_valid_regex_primary_rejects_nested_secondary(
+    tmp_path,
+    monkeypatch,
+):
+    """Selective-on and omitted selective reject a valid regex primary before any scan."""
+    import re
+    from plugins.hermes_tavern.runtime_prompt_modules import session_lore_modules
+
+    store = TavernStore(tmp_path / "tavern.sqlite3")
+    session_key = "telegram:chat:chat-1:thread:main:user:user-1"
+    store.start_session(session_key)
+    content = "SHARED_MOON_SECRET_LORE"
+    entries = (
+        ImportedLorebookEntry(
+            id="entry-selective",
+            title="SelectiveOn",
+            content=content,
+            keys=("mo+n",),
+            secondary_keys=_INVALID_NESTED_SECONDARY,
+            enabled=True,
+            constant=False,
+            regex=True,
+            probability=1,
+            raw={"selective": True, "hidden_body": content},
+        ),
+        ImportedLorebookEntry(
+            id="entry-omitted",
+            title="SelectiveOmitted",
+            content=content,
+            keys=("mo+n",),
+            secondary_keys=_INVALID_NESTED_SECONDARY,
+            enabled=True,
+            constant=False,
+            regex=True,
+            probability=1,
+            raw={"hidden_body": content},
+        ),
+    )
+    lorebook_id = store.save_lorebook(
+        ImportedLorebook(name="Atlas", source="test", raw={"name": "Atlas"}, entries=entries, id="atlas")
+    )
+    store.set_session_lorebook(session_key, lorebook_id)
+    lorebook_before = store.get_lorebook(lorebook_id)
+    entries_before = store.list_lorebook_entries(lorebook_id)
+    session_before = store.get_active_session(session_key)
+    assert session_before is not None
+    runtime = TavernRuntime(store)
+    scanned: list[str] = []
+    searched: list[str] = []
+    real_reason = runtime_lore.regex_key_rejection_reason
+    real_search = re.search
+
+    def spy_reason(key: str):
+        scanned.append(key)
+        return real_reason(key)
+
+    def spy_search(pattern, string, flags=0):
+        searched.append(pattern)
+        return real_search(pattern, string, flags=flags)
+
+    def forbid_regex_exec(*args, **kwargs):
+        raise AssertionError("lore_debug must never compile or execute user regexes")
+
+    with monkeypatch.context() as mp:
+        mp.setattr(runtime_lore, "regex_key_rejection_reason", spy_reason)
+        mp.setattr(match_lorebook_entries.__module__ + ".regex_key_rejection_reason", spy_reason)
+        mp.setattr(match_lorebook_entries.__module__ + ".re.search", spy_search)
+        modules = session_lore_modules(runtime, session_before, "moon", [])
+        tested = await runtime.handle_command(RPCommand("lore", ["test", "moon"], "/rp lore test moon"), Event())
+
+    with monkeypatch.context() as mp:
+        mp.setattr(runtime_lore, "regex_key_rejection_reason", spy_reason)
+        mp.setattr(re, "search", forbid_regex_exec)
+        mp.setattr(re, "compile", forbid_regex_exec)
+        debug = await runtime.handle_command(RPCommand("lore", ["debug"], "/rp lore debug"), Event())
+
+    assert modules == []
+    tested_lines = tested.splitlines()
+    assert "Lorebook test: 0 matched, 2 excluded," in tested_lines[0]
+    assert "  - SelectiveOn: invalid key nesting | position=before_char" in tested_lines
+    assert "  - SelectiveOmitted: invalid key nesting | position=before_char" in tested_lines
+    assert content not in tested
+    assert searched == []
+
+    lines = debug.splitlines()
+    assert len(lines) == 4
+    for title, detail in (("SelectiveOn", lines[2]), ("SelectiveOmitted", lines[3])):
+        assert detail.startswith(f"  - {title}: ")
+        assert "enabled [regex]" in detail
+        assert "secondary=" not in detail
+        assert "secondary-filter=off" not in detail
+        assert detail.endswith(", order=0, position=before_char, invalid key nesting")
+    assert "regex rejected" not in debug
+    assert "regex error" not in debug
+    assert content not in debug
+    assert scanned == []
+    assert store.get_lorebook(lorebook_id) == lorebook_before
+    assert store.list_lorebook_entries(lorebook_id) == entries_before
+    assert store.get_active_session(session_key) == session_before
