@@ -1922,6 +1922,11 @@ def test_effective_lore_probability_preserves_float_and_use_probability_false(ro
             "regex rejected: nested quantifier", (_NESTED_KEY,), (),
             id="overflow-probability-still-uses-float-default",
         ),
+        pytest.param(
+            _LORE_BODY, 1, None, (_NESTED_KEY,), ("moon", ["moon"]),
+            "invalid key nesting", (), (),
+            id="nested-secondary-precedes-rejected-primary",
+        ),
     ],
 )
 def test_lorebook_matcher_regex_rejection_follows_activation_eligibility(

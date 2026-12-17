@@ -2281,6 +2281,15 @@ async def test_lore_runtime_inspect_and_debug_tolerate_bad_key_json(tmp_path):
         raw={"name": "KeyGuard"},
         entries=(
             ImportedLorebookEntry(
+                id="OverLimitSecondary",
+                title="OverLimitSecondary",
+                content="OverLimitSecondary content",
+                keys=("over-limit-key",),
+                enabled=False,
+                regex=False,
+                insertion_order=-1,
+            ),
+            ImportedLorebookEntry(
                 id="HealthyMoon",
                 title="HealthyMoon",
                 content="HealthyMoon content",
@@ -2346,20 +2355,39 @@ async def test_lore_runtime_inspect_and_debug_tolerate_bad_key_json(tmp_path):
             "UPDATE lorebook_entries SET secondary_keys_json = ? WHERE lorebook_id = ? AND title = ?",
             (deep_keys, lorebook_id, "DeepSecondaryKeys"),
         )
+        # 4301 个 9 超过默认整数字符串上限，解码会抛出普通 ValueError。
+        over_limit_secondary = "[" + "9" * 4301 + "]"
+        over_limit = conn.execute(
+            "UPDATE lorebook_entries SET secondary_keys_json = ? WHERE lorebook_id = ? AND title = ?",
+            (over_limit_secondary, lorebook_id, "OverLimitSecondary"),
+        )
         assert malformed.rowcount == 1
         assert nonarray.rowcount == 1
         assert deep_primary.rowcount == 1
         assert deep_secondary.rowcount == 1
+        assert over_limit.rowcount == 1
     store.set_session_lorebook(session_key, lorebook_id)
 
-    inspected = await runtime.handle_command(
-        RPCommand("lore", ["inspect", lorebook_id], f"/rp lore inspect {lorebook_id}"),
-        Event(),
-    )
-    debug = await runtime.handle_command(RPCommand("lore", ["debug"], "/rp lore debug"), Event())
+    original_digit_limit = sys.get_int_max_str_digits()
+    sys.set_int_max_str_digits(4300)
+    try:
+        inspected = await runtime.handle_command(
+            RPCommand("lore", ["inspect", lorebook_id, "20"], f"/rp lore inspect {lorebook_id} 20"),
+            Event(),
+        )
+        debug = await runtime.handle_command(RPCommand("lore", ["debug"], "/rp lore debug"), Event())
+    finally:
+        sys.set_int_max_str_digits(original_digit_limit)
 
     assert "HealthyMoon [enabled, secondary=1]: keys=[HealthyMoon]" in inspected
-    assert "  - HealthyMoon: enabled, keys=['HealthyMoon'], secondary=1, secondary-keys=['tide'], order=0, position=before_char" in debug.splitlines()
+    assert "OverLimitSecondary [disabled]: keys=[over-limit-key]" in inspected
+    debug_lines = debug.splitlines()
+    assert "  - OverLimitSecondary: disabled, keys=['over-limit-key'], order=-1, position=before_char" in debug_lines
+    assert "  - HealthyMoon: enabled, keys=['HealthyMoon'], secondary=1, secondary-keys=['tide'], order=0, position=before_char" in debug_lines
+    over_limit_line = next(line for line in debug_lines if "OverLimitSecondary" in line)
+    assert "invalid key nesting" not in over_limit_line
+    assert "regex rejected" not in over_limit_line
+    assert "[Hermes Tavern: internal error]" not in debug
     assert debug.count("secondary=") == 1
     assert "Traceback" not in inspected
     assert "Traceback" not in debug
@@ -3289,6 +3317,12 @@ async def test_lore_debug_regex_rejection_follows_activation_eligibility(
             "regex rejected: nested quantifier", ("(a+)+",), True,
             id="disabled-roll-still-reports-primary-when-selective-off",
         ),
+        pytest.param(
+            _LORE_DEBUG_LEAK, 1.0, {},
+            ("(a+)+",), ("moon", ["moon"]),
+            "invalid key nesting", (), False,
+            id="nested-secondary-precedes-rejected-primary",
+        ),
     ],
 )
 async def test_lore_debug_regex_rejection_reason_precedence(
@@ -3324,3 +3358,5 @@ async def test_lore_debug_regex_rejection_reason_precedence(
     else:
         assert detail.endswith(f", order=0, position=before_char, {expected_rejection}")
         assert "regex error" not in debug
+        if not expected_rejection.startswith("regex "):
+            assert "regex rejected" not in debug

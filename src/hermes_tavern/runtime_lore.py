@@ -462,6 +462,39 @@ def lore_test(runtime: Any, command: RPCommand, event: Any) -> str:
     return "\n".join(lines)
 
 
+def _debug_stored_lore_keys(value: Any) -> tuple[list[str], bool]:
+    """一次受保护解码，返回调试预览键和无效嵌套状态。
+
+    JSON ``ValueError``（含超限整数）回退为空键，与 ``_safe_lore_keys`` 一致。
+    ``RecursionError`` 与嵌套容器保留匹配器的无效嵌套结果。
+    预览键最多展开两层遗留 JSON 字符串包装。
+    """
+    preview_limit = 2  # 与 _safe_lore_keys 的检查解码次数一致。
+    decodes = 0
+    current = value
+    preview = value
+    try:
+        while isinstance(current, str):
+            try:
+                current = json.loads(current)
+            except json.JSONDecodeError:
+                return [], False
+            decodes += 1
+            if decodes <= preview_limit:
+                preview = current
+    except RecursionError:
+        return [], True
+    except (TypeError, ValueError):
+        return [], False
+    nested = isinstance(current, (list, tuple)) and any(
+        isinstance(item, (list, tuple, dict)) for item in current
+    )
+    if nested or not isinstance(preview, list):
+        return [], nested
+    keys = [text for text in (str(item) for item in preview) if text.strip()]
+    return keys, False
+
+
 def _lore_debug_regex_rejection(
     keys: list[str],
     secondary: list[str],
@@ -503,7 +536,10 @@ def lore_debug(runtime: Any, event: Any) -> str:
     lines = [f"Lorebook: {display_name} ({lorebook_id})", f"entries: {len(entries)}"]
     for entry in entries:
         keys = _safe_lore_keys(entry.get("keys_json"))
-        secondary = _safe_lore_keys(entry.get("secondary_keys_json"))
+        # 预览键和嵌套状态来自同一次解码，超限整数不再中断后续条目。
+        secondary, secondary_nesting_invalid = _debug_stored_lore_keys(
+            entry.get("secondary_keys_json")
+        )
         is_enabled = _as_status_bool(entry.get("enabled"))
         state = "enabled" if is_enabled else "disabled"
         order = _display_insertion_order(entry.get("insertion_order"))
@@ -533,11 +569,24 @@ def lore_debug(runtime: Any, event: Any) -> str:
             line += f", secondary-keys={displayed_secondary}"
             if len(secondary) > 3:
                 line += f", ... (+{len(secondary) - 3} secondary keys)"
+        elif secondary_nesting_invalid:
+            # 折叠后的空列表仍要读取 selective，关闭的过滤器不按激活嵌套处理。
+            selective_off = stored_flag_is_false(entry.get("raw_json"), "selective")
         line += f", order={order}, position={display}"
         # 空正文或有效概率<=0 时与匹配器一致，在扫描激活键之前短路。
         content = str(entry.get("content") or "")
         if not content.strip() or effective_lore_probability(entry) <= 0:
             rejection = None
+        elif (
+            secondary_nesting_invalid
+            and not selective_off
+            and is_enabled
+            and not is_constant
+            and is_regex
+            and keys
+        ):
+            # 激活的无效次级过滤先于主正则诊断拒绝，且不扫描键。
+            rejection = "invalid key nesting"
         else:
             rejection = _lore_debug_regex_rejection(
                 keys,
