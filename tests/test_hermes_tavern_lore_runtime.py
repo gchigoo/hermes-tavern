@@ -3507,3 +3507,72 @@ async def test_lore_debug_invalid_secondary_nesting_matches_literal_and_empty_pr
     assert store.get_lorebook(lorebook_id) == lorebook_before
     assert store.list_lorebook_entries(lorebook_id) == entries_before
     assert store.get_active_session(session_key) == session_before
+
+
+@pytest.mark.asyncio
+async def test_lore_debug_selective_false_nested_secondary_still_reports_primary_regex_rejection(
+    tmp_path,
+    monkeypatch,
+):
+    """Selective-off still scans a rejected regex primary and never the nested secondary."""
+    import re
+
+    store = TavernStore(tmp_path / "tavern.sqlite3")
+    session_key = "telegram:chat:chat-1:thread:main:user:user-1"
+    store.start_session(session_key)
+    entry = ImportedLorebookEntry(
+        id="entry-1",
+        title="EntryOne",
+        content=_LORE_DEBUG_LEAK,
+        keys=("(a+)+",),
+        secondary_keys=_INVALID_NESTED_SECONDARY,
+        enabled=True,
+        constant=False,
+        regex=True,
+        probability=1,
+        raw={"selective": False, "hidden_body": _LORE_DEBUG_LEAK},
+    )
+    lorebook_id = store.save_lorebook(
+        ImportedLorebook(name="Atlas", source="test", raw={"name": "Atlas"}, entries=(entry,), id="atlas")
+    )
+    store.set_session_lorebook(session_key, lorebook_id)
+    lorebook_before = store.get_lorebook(lorebook_id)
+    entries_before = store.list_lorebook_entries(lorebook_id)
+    session_before = store.get_active_session(session_key)
+    runtime = TavernRuntime(store)
+    scanned: list[str] = []
+    real_reason = runtime_lore.regex_key_rejection_reason
+
+    def spy_reason(key: str):
+        scanned.append(key)
+        return real_reason(key)
+
+    def forbid_regex_exec(*args, **kwargs):
+        raise AssertionError("rejected regex must not be compiled or executed")
+
+    with monkeypatch.context() as mp:
+        mp.setattr(runtime_lore, "regex_key_rejection_reason", spy_reason)
+        mp.setattr(match_lorebook_entries.__module__ + ".regex_key_rejection_reason", spy_reason)
+        mp.setattr(re, "search", forbid_regex_exec)
+        mp.setattr(re, "compile", forbid_regex_exec)
+        debug = await runtime.handle_command(RPCommand("lore", ["debug"], "/rp lore debug"), Event())
+        matched = match_lorebook_entries(entries_before, "The moon rises.")
+
+    lines = debug.splitlines()
+    assert len(lines) == 3
+    detail = lines[2]
+    assert detail.startswith("  - EntryOne: ")
+    assert "enabled [regex]" in detail
+    assert "secondary=" not in detail
+    assert "secondary-filter=off" not in detail
+    assert "invalid key nesting" not in debug
+    assert detail.endswith(", order=0, position=before_char, regex rejected: nested quantifier")
+    assert _LORE_DEBUG_LEAK not in debug
+    assert matched.matches == ()
+    assert [item.reason for item in matched.excluded] == ["regex rejected: nested quantifier"]
+    assert "invalid key nesting" not in matched.excluded[0].reason
+    assert _LORE_DEBUG_LEAK not in matched.excluded[0].reason
+    assert scanned == ["(a+)+", "(a+)+"]
+    assert store.get_lorebook(lorebook_id) == lorebook_before
+    assert store.list_lorebook_entries(lorebook_id) == entries_before
+    assert store.get_active_session(session_key) == session_before
