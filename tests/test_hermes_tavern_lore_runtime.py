@@ -3576,3 +3576,95 @@ async def test_lore_debug_selective_false_nested_secondary_still_reports_primary
     assert store.get_lorebook(lorebook_id) == lorebook_before
     assert store.list_lorebook_entries(lorebook_id) == entries_before
     assert store.get_active_session(session_key) == session_before
+
+
+@pytest.mark.asyncio
+async def test_lore_runtime_selective_false_valid_regex_primary_ignores_nested_secondary(
+    tmp_path,
+    monkeypatch,
+):
+    """Selective-off matches a valid regex primary and never scans nested secondary keys."""
+    import re
+    from plugins.hermes_tavern.runtime_prompt_modules import session_lore_modules
+
+    store = TavernStore(tmp_path / "tavern.sqlite3")
+    session_key = "telegram:chat:chat-1:thread:main:user:user-1"
+    store.start_session(session_key)
+    content = "SHARED_MOON_SECRET_LORE"
+    entry = ImportedLorebookEntry(
+        id="entry-1",
+        title="EntryOne",
+        content=content,
+        keys=("mo+n",),
+        secondary_keys=_INVALID_NESTED_SECONDARY,
+        enabled=True,
+        constant=False,
+        regex=True,
+        probability=1,
+        raw={"selective": False, "hidden_body": content},
+    )
+    lorebook_id = store.save_lorebook(
+        ImportedLorebook(name="Atlas", source="test", raw={"name": "Atlas"}, entries=(entry,), id="atlas")
+    )
+    store.set_session_lorebook(session_key, lorebook_id)
+    lorebook_before = store.get_lorebook(lorebook_id)
+    entries_before = store.list_lorebook_entries(lorebook_id)
+    session_before = store.get_active_session(session_key)
+    assert session_before is not None
+    runtime = TavernRuntime(store)
+    scanned: list[str] = []
+    searched: list[str] = []
+    real_reason = runtime_lore.regex_key_rejection_reason
+    real_search = re.search
+
+    def spy_reason(key: str):
+        scanned.append(key)
+        return real_reason(key)
+
+    def spy_search(pattern, string, flags=0):
+        searched.append(pattern)
+        return real_search(pattern, string, flags=flags)
+
+    def forbid_regex_exec(*args, **kwargs):
+        raise AssertionError("lore_debug must never compile or execute user regexes")
+
+    with monkeypatch.context() as mp:
+        mp.setattr(runtime_lore, "regex_key_rejection_reason", spy_reason)
+        mp.setattr(match_lorebook_entries.__module__ + ".regex_key_rejection_reason", spy_reason)
+        mp.setattr(match_lorebook_entries.__module__ + ".re.search", spy_search)
+        modules = session_lore_modules(runtime, session_before, "moon", [])
+        tested = await runtime.handle_command(RPCommand("lore", ["test", "moon"], "/rp lore test moon"), Event())
+
+    activation_scans = list(scanned)
+    with monkeypatch.context() as mp:
+        mp.setattr(runtime_lore, "regex_key_rejection_reason", spy_reason)
+        mp.setattr(re, "search", forbid_regex_exec)
+        mp.setattr(re, "compile", forbid_regex_exec)
+        debug = await runtime.handle_command(RPCommand("lore", ["debug"], "/rp lore debug"), Event())
+
+    assert [(module.name, module.content) for module in modules] == [
+        ("lore:EntryOne", content),
+    ]
+    tested_lines = tested.splitlines()
+    assert "Lorebook test: 1 matched, 0 excluded," in tested_lines[0]
+    assert "  + EntryOne: key match: mo+n | position=before_char" in tested_lines
+    assert content not in tested
+    assert searched == ["mo+n", "mo+n"]
+
+    lines = debug.splitlines()
+    assert len(lines) == 3
+    detail = lines[2]
+    assert detail.startswith("  - EntryOne: ")
+    assert "enabled [regex]" in detail
+    assert "secondary=" not in detail
+    assert "secondary-filter=off" not in detail
+    assert "invalid key nesting" not in debug
+    assert "regex rejected" not in debug
+    assert "regex error" not in debug
+    assert detail.endswith(", order=0, position=before_char")
+    assert content not in debug
+    assert activation_scans == ["mo+n", "mo+n"]
+    assert scanned == ["mo+n", "mo+n", "mo+n"]
+    assert store.get_lorebook(lorebook_id) == lorebook_before
+    assert store.list_lorebook_entries(lorebook_id) == entries_before
+    assert store.get_active_session(session_key) == session_before
