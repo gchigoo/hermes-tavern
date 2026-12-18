@@ -195,9 +195,12 @@ def _normalize_lorebook_payload(lorebook: dict[str, Any], entries: list[dict[str
             source_id = stored_id.removeprefix(entry_id_prefix)
             if source_id:
                 entry["id"] = source_id
-        if stored_flag_is_false(row.get("raw_json"), "selective"):
+        raw = row.get("raw_json")
+        if stored_flag_is_false(raw, "selective"):
             entry["selective"] = False
-        if stored_flag_is_false(row.get("raw_json"), "useProbability"):
+        else:
+            entry["selectiveLogic"] = selective_logic(raw)
+        if stored_flag_is_false(raw, "useProbability"):
             entry["useProbability"] = False
         normalized_entries.append(entry)
     return {

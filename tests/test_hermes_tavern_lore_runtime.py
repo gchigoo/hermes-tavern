@@ -2230,6 +2230,63 @@ async def test_lore_runtime_fallback_round_trips_selective_filter(tmp_path, monk
 
 
 @pytest.mark.asyncio
+async def test_lore_runtime_fallback_round_trips_selective_logic(tmp_path, monkeypatch):
+    monkeypatch.setenv("HERMES_HOME", str(tmp_path / "hermes_home"))
+    store = TavernStore(tmp_path / "selective-logic.sqlite3")
+    cases = [
+        ("Logic any", {"selectiveLogic": 0}),
+        ("Logic not all", {"selectiveLogic": 1}),
+        ("Logic not any", {"selectiveLogic": 2}),
+        ("Logic all", {"selectiveLogic": 3}),
+        ("Logic off", {"selective": False, "selectiveLogic": 2}),
+        ("Logic bool", {"selectiveLogic": True}),
+    ]
+    lorebook_id = store.save_lorebook(ImportedLorebook(
+        name="Selective Logic",
+        source="test",
+        raw=["legacy"],
+        entries=tuple(
+            ImportedLorebookEntry(
+                id=str(index), title=title, content=f"{title} lore.",
+                keys=("moon",), secondary_keys=("night", "sky"), raw=raw,
+            )
+            for index, (title, raw) in enumerate(cases)
+        ),
+    ))
+
+    exported = await TavernRuntime(store).handle_command(
+        RPCommand("lore", ["export", lorebook_id], f"/rp lore export {lorebook_id}"), Event(),
+    )
+    export_path = _extract_export_path(exported)
+    entries = json.loads(export_path.read_text(encoding="utf-8"))["entries"]
+    by_title = {entry["title"]: entry for entry in entries}
+    assert [by_title[title].get("selectiveLogic") for title, _raw in cases] == [0, 1, 2, 3, None, 0]
+    assert "selectiveLogic" not in by_title["Logic off"]
+    assert by_title["Logic off"]["selective"] is False
+
+    reread_store = TavernStore(tmp_path / "reread-logic.sqlite3")
+    imported = await TavernRuntime(reread_store).handle_command(
+        RPCommand("lore", ["import", str(export_path)], "/rp lore import"), Event(),
+    )
+    assert "Imported ST lorebook: Selective Logic" in imported
+    before = store.list_lorebook_entries(lorebook_id)
+    after = reread_store.list_lorebook_entries(reread_store.get_lorebook("last")["id"])
+
+    def titles(rows, text):
+        return [match.title for match in match_lorebook_entries(rows, text).matches]
+
+    for probe in ("moon", "moon night", "moon night sky"):
+        assert titles(before, probe) == titles(after, probe)
+    assert sorted(titles(after, "moon")) == ["Logic not all", "Logic not any", "Logic off"]
+    assert sorted(titles(after, "moon night")) == [
+        "Logic any", "Logic bool", "Logic not all", "Logic off",
+    ]
+    assert sorted(titles(after, "moon night sky")) == [
+        "Logic all", "Logic any", "Logic bool", "Logic off",
+    ]
+
+
+@pytest.mark.asyncio
 async def test_lore_runtime_fallback_round_trips_disabled_probability(tmp_path, monkeypatch):
     monkeypatch.setenv("HERMES_HOME", str(tmp_path / "hermes_home"))
     store = TavernStore(tmp_path / "rolls.sqlite3")
