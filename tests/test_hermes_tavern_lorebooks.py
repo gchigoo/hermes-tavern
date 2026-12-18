@@ -1439,6 +1439,94 @@ def test_lorebook_selective_false_skips_executable_secondary_regex(
     assert all(content not in line for line in result.debug)
 
 
+@pytest.mark.parametrize(
+    ("raw_json", "probe", "matched", "reason"),
+    [
+        pytest.param(None, "moon night", True, "key match: moon", id="omitted-hit"),
+        pytest.param(None, "moon", False, "secondary key filter miss", id="omitted-miss"),
+        pytest.param("{\"selectiveLogic\": 0}", "moon night", True, "key match: moon", id="any-hit"),
+        pytest.param("{\"selectiveLogic\": 0}", "moon", False, "secondary key filter miss", id="any-miss"),
+        pytest.param("{\"selective\": true}", "moon night", True, "key match: moon", id="selective-true-hit"),
+        pytest.param("{\"selective\": true}", "moon", False, "secondary key filter miss", id="selective-true-miss"),
+        pytest.param("{\"selectiveLogic\": 3}", "moon night sky", True, "key match: moon", id="all-hit"),
+        pytest.param("{\"selectiveLogic\": 3}", "moon night", False, "secondary key filter miss (all)", id="all-miss"),
+        pytest.param("{\"selectiveLogic\": 2}", "moon", True, "key match: moon", id="not-any-hit"),
+        pytest.param("{\"selectiveLogic\": 2}", "moon night", False, "secondary key filter miss (not any)", id="not-any-miss"),
+        pytest.param("{\"selectiveLogic\": 1}", "moon night", True, "key match: moon", id="not-all-hit"),
+        pytest.param(
+            "{\"selectiveLogic\": 1}",
+            "moon night sky",
+            False,
+            "secondary key filter miss (not all)",
+            id="not-all-miss",
+        ),
+        pytest.param(
+            "{\"selective\": false, \"selectiveLogic\": 2}",
+            "moon night",
+            True,
+            "key match: moon",
+            id="selective-off-ignores-logic",
+        ),
+        pytest.param("{\"selectiveLogic\": true}", "moon night", True, "key match: moon", id="bool-stays-any"),
+        pytest.param("{\"selectiveLogic\": true}", "moon", False, "secondary key filter miss", id="bool-stays-any-miss"),
+        pytest.param("\"AND_ALL\"", "moon night", True, "key match: moon", id="string-stays-any"),
+        pytest.param("\"AND_ALL\"", "moon", False, "secondary key filter miss", id="string-stays-any-miss"),
+    ],
+)
+def test_lorebook_persisted_selective_logic(raw_json, probe, matched, reason):
+    entry = {
+        "id": "logic",
+        "title": "Logic",
+        "content": "Selective lore",
+        "keys_json": json.dumps(["moon"]),
+        "secondary_keys_json": json.dumps(["night", "sky"]),
+        "enabled": 1,
+        "probability": 1,
+    }
+    if raw_json is not None:
+        entry["raw_json"] = raw_json
+
+    result = match_lorebook_entries([entry], probe)
+
+    if matched:
+        assert [(item.entry_id, item.reason) for item in result.matches] == [("logic", reason)]
+        assert not result.excluded
+    else:
+        assert not result.matches
+        assert [(item.entry_id, item.reason) for item in result.excluded] == [("logic", reason)]
+
+
+def test_lorebook_not_any_secondary_regex_rejection_is_not_inverted(monkeypatch):
+    import re
+
+    real_search = re.search
+
+    def guarded_search(pattern, string, flags=0):
+        if pattern == "(a+)+":
+            raise AssertionError("re.search should not be called for rejected secondary key '(a+)+'")
+        return real_search(pattern, string, flags=flags)
+
+    monkeypatch.setattr("plugins.hermes_tavern.lorebook.re.search", guarded_search)
+    entry = {
+        "id": "logic",
+        "title": "Logic",
+        "content": "Selective lore",
+        "keys_json": json.dumps(["moon"]),
+        "secondary_keys_json": json.dumps(["(a+)+"]),
+        "raw_json": '{"selectiveLogic": 2}',
+        "enabled": 1,
+        "regex": 1,
+        "probability": 1,
+    }
+
+    result = match_lorebook_entries([entry], "moon")
+
+    assert not result.matches
+    assert [(item.entry_id, item.reason) for item in result.excluded] == [
+        ("logic", "regex rejected: nested quantifier"),
+    ]
+
+
 @pytest.mark.parametrize("keyword", ("regex error", "regex rejected"))
 @pytest.mark.parametrize("regex", (False, True))
 @pytest.mark.parametrize("key_position", ("primary", "secondary"))

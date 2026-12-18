@@ -196,13 +196,14 @@ def _entry_matches(row: dict[str, Any], haystack: str, haystack_lower: str) -> t
             return False, primary_detail
         return False, "no primary key match"
     if secondary and not stored_flag_is_false(row.get("raw_json"), "selective"):
-        secondary_matched, secondary_detail = _any_key_matches(
-            secondary, haystack, haystack_lower, regex
+        logic = _selective_logic(row.get("raw_json"))
+        secondary_matched, secondary_detail = _secondary_keys_match(
+            secondary, haystack, haystack_lower, regex, logic
         )
         if not secondary_matched:
             if secondary_detail:
                 return False, secondary_detail
-            return False, "secondary key filter miss"
+            return False, _secondary_filter_miss_reason(logic)
     return True, f"key match: {primary_detail}"
 
 
@@ -216,23 +217,88 @@ def _legacy_or(row: dict[str, Any], *fields: str) -> bool:
     return False
 
 
+
+def _selective_logic(raw: Any) -> int:
+    """Return a real integer selectiveLogic in 0-3, else AND-ANY.
+
+    Booleans are rejected so ``True`` does not become logic ``1``.
+    """
+    if isinstance(raw, str):
+        try:
+            raw = json.loads(raw)
+        except (ValueError, RecursionError):
+            return 0
+    if not isinstance(raw, dict):
+        return 0
+    value = raw.get("selectiveLogic")
+    if isinstance(value, bool) or not isinstance(value, int) or value not in (0, 1, 2, 3):
+        return 0
+    return value
+
+
+def _secondary_filter_miss_reason(logic: int) -> str:
+    if logic == 3:
+        return "secondary key filter miss (all)"
+    if logic == 2:
+        return "secondary key filter miss (not any)"
+    if logic == 1:
+        return "secondary key filter miss (not all)"
+    return "secondary key filter miss"
+
+
+def _secondary_keys_match(
+    keys: tuple[str, ...],
+    haystack: str,
+    haystack_lower: str,
+    regex: bool,
+    logic: int,
+) -> tuple[bool, str]:
+    """Apply selectiveLogic without inverting regex rejection or errors."""
+    hits = 0
+    for key in keys:
+        matched, detail = _one_key_matches(key, haystack, haystack_lower, regex)
+        if not matched and detail:
+            return False, detail
+        if matched:
+            hits += 1
+    if logic == 3:
+        return hits == len(keys), ""
+    if logic == 2:
+        return hits == 0, ""
+    if logic == 1:
+        return hits != len(keys), ""
+    return hits > 0, ""
+
+
+def _one_key_matches(key: str, haystack: str, haystack_lower: str, regex: bool) -> tuple[bool, str]:
+    if regex:
+        rejection = regex_key_rejection_reason(key)
+        if rejection is not None:
+            return False, rejection
+        try:
+            found = re.search(key, haystack, flags=re.IGNORECASE)
+        except (re.error, OverflowError, RecursionError, ValueError) as exc:
+            return False, f"regex error: {exc}"
+        if found:
+            return True, key
+        return False, ""
+    if key.lower() in haystack_lower:
+        return True, key
+    return False, ""
+
+
 def _any_key_matches(
     keys: tuple[str, ...], haystack: str, haystack_lower: str, regex: bool
 ) -> tuple[bool, str]:
     matched_key: str | None = None
     for key in keys:
-        if regex:
-            rejection = regex_key_rejection_reason(key)
-            if rejection is not None:
-                return False, rejection
-            try:
-                found = re.search(key, haystack, flags=re.IGNORECASE)
-            except (re.error, OverflowError, RecursionError, ValueError) as exc:
-                return False, f"regex error: {exc}"
-            if found and matched_key is None:
-                matched_key = key
-        elif key.lower() in haystack_lower:
-            return True, key
+        matched, detail = _one_key_matches(key, haystack, haystack_lower, regex)
+        if not matched and detail:
+            return False, detail
+        if matched and matched_key is None:
+            matched_key = key
+            if not regex:
+                return True, key
     if matched_key is not None:
         return True, matched_key
     return False, ""
