@@ -218,7 +218,7 @@ def _legacy_or(row: dict[str, Any], *fields: str) -> bool:
 
 
 
-def _selective_logic(raw: Any) -> int:
+def selective_logic(raw: Any) -> int:
     """Return a real integer selectiveLogic in 0-3, else AND-ANY.
 
     Booleans are rejected so ``True`` does not become logic ``1``.
@@ -234,6 +234,10 @@ def _selective_logic(raw: Any) -> int:
     if isinstance(value, bool) or not isinstance(value, int) or value not in (0, 1, 2, 3):
         return 0
     return value
+
+
+def _selective_logic(raw: Any) -> int:
+    return selective_logic(raw)
 
 
 def _secondary_filter_miss_reason(logic: int) -> str:

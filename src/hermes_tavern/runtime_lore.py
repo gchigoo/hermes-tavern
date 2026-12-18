@@ -19,9 +19,23 @@ from hermes_tavern.lorebook import (
     effective_lore_probability,
     match_lorebook_entries,
     regex_key_rejection_reason,
+    selective_logic,
     stored_flag_is_false,
 )
+
 from hermes_tavern.runtime_utils import mobile_preview
+
+
+_SELECTIVE_LOGIC_LABELS = {
+    0: "any",
+    1: "not-all",
+    2: "not-any",
+    3: "all",
+}
+
+
+def _selective_logic_label(raw: Any) -> str:
+    return _SELECTIVE_LOGIC_LABELS[selective_logic(raw)]
 
 
 def _parse_ref_limit_page(args: list[str], *, default_limit: int, max_limit: int) -> tuple[str, int, int] | None:
@@ -356,6 +370,8 @@ def lore_inspect(runtime: Any, command: RPCommand) -> str:
             flags.append(f"secondary={len(secondary)}")
             if stored_flag_is_false(entry.get("raw_json"), "selective"):
                 flags.append("secondary-filter=off")
+            else:
+                flags.append(f"selective-logic={_selective_logic_label(entry.get('raw_json'))}")
             secondary_text = ", ".join(mobile_preview(key, len(key)) for key in secondary[:3])
             if len(secondary) > 3:
                 secondary_text += f", ... (+{len(secondary) - 3})"
@@ -565,6 +581,8 @@ def lore_debug(runtime: Any, event: Any) -> str:
             line += f", secondary={len(secondary)}"
             if selective_off:
                 line += ", secondary-filter=off"
+            else:
+                line += f", selective-logic={_selective_logic_label(entry.get('raw_json'))}"
             displayed_secondary = _preview_lore_keys(secondary)
             line += f", secondary-keys={displayed_secondary}"
             if len(secondary) > 3:

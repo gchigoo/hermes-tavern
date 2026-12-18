@@ -184,7 +184,7 @@ async def test_lore_runtime_inspect_and_debug_report_omitted_primary_keys(tmp_pa
     )
 
     assert (
-        "Long [enabled, secondary=1]: keys=[moon, tide, star, ... (+2)] "
+        "Long [enabled, secondary=1, selective-logic=any]: keys=[moon, tide, star, ... (+2)] "
         "secondary-keys=[night] — Content"
     ) in response
     assert "Boundary [enabled]: keys=[one, two, three] —" in response
@@ -194,7 +194,7 @@ async def test_lore_runtime_inspect_and_debug_report_omitted_primary_keys(tmp_pa
     debug = await runtime.handle_command(RPCommand("lore", ["debug"], "/rp lore debug"), event)
     debug_lines = debug.splitlines()
     assert (
-        "  - Long: enabled, keys=['moon', 'tide', 'star'], ... (+2 keys), secondary=1, secondary-keys=['night'], order=0, position=before_char"
+        "  - Long: enabled, keys=['moon', 'tide', 'star'], ... (+2 keys), secondary=1, selective-logic=any, secondary-keys=['night'], order=0, position=before_char"
     ) in debug_lines
     assert "  - Boundary: enabled, keys=['one', 'two', 'three'], order=0, position=before_char" in debug_lines
     assert "  - Empty: enabled, keys=[], order=0, position=before_char" in debug_lines
@@ -220,7 +220,7 @@ async def test_lore_runtime_inspect_previews_multiline_activation_keys(tmp_path)
     )
 
     assert (
-        "  - Multiline [enabled, secondary=4]: keys=[moon tide, star, orbit, ... (+1)] "
+        "  - Multiline [enabled, secondary=4, selective-logic=any]: keys=[moon tide, star, orbit, ... (+1)] "
         "secondary-keys=[night watch shift, sky, cloud, ... (+1)] — Content | position=before_char | order=0"
     ) in response.splitlines()
     stored = store.list_lorebook_entries(lorebook_id)[0]
@@ -252,7 +252,7 @@ async def test_lore_debug_folds_multiline_activation_keys(tmp_path):
 
     assert (
         "  - Multiline: enabled, keys=['moon tide', 'star', 'orbit'], ... (+1 keys), "
-        "secondary=4, secondary-keys=['night watch shift', 'sky', 'cloud'], "
+        "secondary=4, selective-logic=any, secondary-keys=['night watch shift', 'sky', 'cloud'], "
         "... (+1 secondary keys), order=0, position=before_char"
     ) in response.splitlines()
     assert "comet" not in response and "dawn" not in response
@@ -295,7 +295,7 @@ async def test_lore_runtime_inspect_and_debug_distinguish_inactive_secondary_fil
         "Filter Off [enabled, secondary=4, secondary-filter=off]: "
         "keys=[moon] secondary-keys=[night, sky, cloud, ... (+1)] — Content"
     ) in response
-    assert "Default Filter [enabled, secondary=3]: keys=[moon] secondary-keys=[night, sky, cloud] — Content" in response
+    assert "Default Filter [enabled, secondary=3, selective-logic=any]: keys=[moon] secondary-keys=[night, sky, cloud] — Content" in response
     assert "Blank Filter [enabled]: keys=[moon] — Content" in response
     assert "dawn" not in response
     debug = await runtime.handle_command(RPCommand("lore", ["debug"], "/rp lore debug"), event)
@@ -304,7 +304,7 @@ async def test_lore_runtime_inspect_and_debug_distinguish_inactive_secondary_fil
         "secondary-keys=['night', 'sky', 'cloud'], ... (+1 secondary keys), order=0, position=before_char"
     ) in debug.splitlines()
     assert (
-        "  - Default Filter: enabled, keys=['moon'], secondary=3, secondary-keys=['night', 'sky', 'cloud'], order=0, position=before_char"
+        "  - Default Filter: enabled, keys=['moon'], secondary=3, selective-logic=any, secondary-keys=['night', 'sky', 'cloud'], order=0, position=before_char"
     ) in debug.splitlines()
     assert "  - Blank Filter: enabled, keys=['moon'], order=0, position=before_char" in debug.splitlines()
 
@@ -1326,6 +1326,106 @@ async def test_lore_runtime_honors_disabled_selective_filter(tmp_path):
     assert book is not None
     entries = store.list_lorebook_entries(book["id"])
     assert [json.loads(entry["secondary_keys_json"]) for entry in entries] == [["night"]] * 3
+
+
+@pytest.mark.asyncio
+async def test_lore_runtime_honors_persisted_selective_logic(tmp_path):
+    path = tmp_path / "world-info.json"
+    path.write_text(json.dumps({
+        "name": "Atlas",
+        "entries": {
+            str(uid): {
+                "uid": uid,
+                "comment": title,
+                "content": "The moon is cracked.",
+                "key": ["moon"],
+                "keysecondary": ["night", "sky"],
+                **flags,
+            }
+            for uid, (title, flags) in enumerate([
+                ("Logic any", {"selectiveLogic": 0}),
+                ("Logic not all", {"selectiveLogic": 1}),
+                ("Logic not any", {"selectiveLogic": 2}),
+                ("Logic all", {"selectiveLogic": 3}),
+                ("Logic off", {"selective": False, "selectiveLogic": 2}),
+                ("Logic bool", {"selectiveLogic": True}),
+            ])
+        },
+    }), encoding="utf-8")
+    db_path = tmp_path / "tavern.sqlite3"
+    session_key = "telegram:chat:chat-1:thread:main:user:user-1"
+    store = TavernStore(db_path)
+    store.start_session(session_key)
+    runtime = TavernRuntime(store)
+    event = Event()
+    imported = await runtime.handle_command(
+        RPCommand("lore", ["import", str(path)], "/rp lore import"), event,
+    )
+    bound = await runtime.handle_command(
+        RPCommand("lore", ["use", "Atlas"], "/rp lore use Atlas"), event,
+    )
+    assert "Imported ST lorebook: Atlas" in imported
+    assert "lorebook bound" in bound
+
+    store = TavernStore(db_path)
+    runtime = TavernRuntime(store)
+    primary = await runtime.handle_command(
+        RPCommand("lore", ["test", "moon"], "/rp lore test moon"), event,
+    )
+    assert "+ Logic not any: key match: moon" in primary
+    assert "+ Logic not all: key match: moon" in primary
+    assert "+ Logic off: key match: moon" in primary
+    assert "- Logic any: secondary key filter miss" in primary
+    assert "- Logic bool: secondary key filter miss" in primary
+    assert "- Logic all: secondary key filter miss (all)" in primary
+
+    both = await runtime.handle_command(
+        RPCommand("lore", ["test", "moon", "night"], "/rp lore test moon night"), event,
+    )
+    assert "+ Logic any: key match: moon" in both
+    assert "+ Logic not all: key match: moon" in both
+    assert "+ Logic off: key match: moon" in both
+    assert "+ Logic bool: key match: moon" in both
+    assert "- Logic not any: secondary key filter miss (not any)" in both
+    assert "- Logic all: secondary key filter miss (all)" in both
+
+    complete = await runtime.handle_command(
+        RPCommand("lore", ["test", "moon", "night", "sky"], "/rp lore test moon night sky"), event,
+    )
+    assert "+ Logic all: key match: moon" in complete
+    assert "- Logic not all: secondary key filter miss (not all)" in complete
+
+    book = store.get_lorebook("Atlas")
+    assert book is not None
+    inspected = await runtime.handle_command(
+        RPCommand("lore", ["inspect", "Atlas", "20"], "/rp lore inspect Atlas 20"), event,
+    )
+    debugged = await runtime.handle_command(
+        RPCommand("lore", ["debug"], "/rp lore debug"), event,
+    )
+    for label, logic in (
+        ("Logic any", "any"),
+        ("Logic not all", "not-all"),
+        ("Logic not any", "not-any"),
+        ("Logic all", "all"),
+        ("Logic bool", "any"),
+    ):
+        assert f"{label} [enabled, secondary=2, selective-logic={logic}]:" in inspected
+        assert (
+            f"  - {label}: enabled, keys=['moon'], secondary=2, selective-logic={logic}, "
+            "secondary-keys=['night', 'sky'], order="
+        ) in debugged
+    assert "Logic off [enabled, secondary=2, secondary-filter=off]:" in inspected
+    assert "selective-logic" not in next(
+        line for line in inspected.splitlines() if line.startswith("  - Logic off")
+    )
+    off_debug = next(line for line in debugged.splitlines() if "Logic off:" in line)
+    assert "secondary-filter=off" in off_debug
+    assert "selective-logic" not in off_debug
+    bool_lines = [line for line in inspected.splitlines() + debugged.splitlines() if "Logic bool" in line]
+    assert bool_lines
+    assert all("selective-logic=any" in line for line in bool_lines)
+    assert all("not-all" not in line and "not-any" not in line for line in bool_lines)
 
 
 @pytest.mark.asyncio
@@ -2379,11 +2479,11 @@ async def test_lore_runtime_inspect_and_debug_tolerate_bad_key_json(tmp_path):
     finally:
         sys.set_int_max_str_digits(original_digit_limit)
 
-    assert "HealthyMoon [enabled, secondary=1]: keys=[HealthyMoon]" in inspected
+    assert "HealthyMoon [enabled, secondary=1, selective-logic=any]: keys=[HealthyMoon]" in inspected
     assert "OverLimitSecondary [disabled]: keys=[over-limit-key]" in inspected
     debug_lines = debug.splitlines()
     assert "  - OverLimitSecondary: disabled, keys=['over-limit-key'], order=-1, position=before_char" in debug_lines
-    assert "  - HealthyMoon: enabled, keys=['HealthyMoon'], secondary=1, secondary-keys=['tide'], order=0, position=before_char" in debug_lines
+    assert "  - HealthyMoon: enabled, keys=['HealthyMoon'], secondary=1, selective-logic=any, secondary-keys=['tide'], order=0, position=before_char" in debug_lines
     over_limit_line = next(line for line in debug_lines if "OverLimitSecondary" in line)
     assert "invalid key nesting" not in over_limit_line
     assert "regex rejected" not in over_limit_line
@@ -2430,8 +2530,8 @@ async def test_lore_runtime_displays_legacy_encoded_key_arrays(tmp_path):
     )
     debugged = await runtime.handle_command(RPCommand("lore", ["debug"], "/rp lore debug"), Event())
 
-    assert "Moon [enabled, secondary=1]: keys=[moon]" in inspected
-    assert "  - Moon: enabled, keys=['moon'], secondary=1, secondary-keys=['tide'], order=0, position=before_char" in debugged.splitlines()
+    assert "Moon [enabled, secondary=1, selective-logic=any]: keys=[moon]" in inspected
+    assert "  - Moon: enabled, keys=['moon'], secondary=1, selective-logic=any, secondary-keys=['tide'], order=0, position=before_char" in debugged.splitlines()
     entries = store.list_lorebook_entries(lorebook_id)
     assert not match_lorebook_entries(entries, "moon").matches
     assert [entry.title for entry in match_lorebook_entries(entries, "moon tide").matches] == ["Moon"]
@@ -2727,7 +2827,7 @@ async def test_lore_runtime_inspect_numeric_suffix_prefers_prefix_then_exact_nam
             True,
             {},
             "regex rejected: pattern too long",
-            ("secondary=4, secondary-keys=['s1', 's2', 's3'], ... (+1 secondary keys)",),
+            ("secondary=4, selective-logic=any, secondary-keys=['s1', 's2', 's3'], ... (+1 secondary keys)",),
             id="fourth-secondary-key-inspected-preserving-preview",
         ),
         pytest.param(
@@ -2738,7 +2838,7 @@ async def test_lore_runtime_inspect_numeric_suffix_prefers_prefix_then_exact_nam
             True,
             {},
             "regex rejected: nested quantifier",
-            ("secondary=1, secondary-keys=['(a+)+']",),
+            ("secondary=1, selective-logic=any, secondary-keys=['(a+)+']",),
             id="secondary-nested-quantifier-rejected",
         ),
         pytest.param(
@@ -2749,7 +2849,7 @@ async def test_lore_runtime_inspect_numeric_suffix_prefers_prefix_then_exact_nam
             True,
             {},
             "regex rejected: pattern too long",
-            ("secondary=1, secondary-keys=['(a+)+']",),
+            ("secondary=1, selective-logic=any, secondary-keys=['(a+)+']",),
             id="primary-rejection-precedes-secondary",
         ),
         pytest.param(
@@ -2826,7 +2926,7 @@ async def test_lore_runtime_inspect_numeric_suffix_prefers_prefix_then_exact_nam
             True,
             {},
             None,
-            ("enabled [regex]", "secondary=1"),
+            ("enabled [regex]", "secondary=1, selective-logic=any"),
             id="valid-regex-not-rejected",
         ),
         pytest.param(
@@ -3260,7 +3360,7 @@ async def test_lore_debug_regex_rejection_follows_activation_eligibility(
     if key_position == "primary":
         assert "secondary=" not in detail
     else:
-        assert "secondary=1" in detail
+        assert "secondary=1, selective-logic=any" in detail
         assert "secondary-filter=off" not in detail
         assert "keys=['moon']" in detail
 
