@@ -44,6 +44,10 @@ def _parse_session_from_runtime(runtime: TavernRuntime, session_key: str) -> dic
     return deepcopy(session)
 
 
+def _canonical_json(value) -> str:
+    return json.dumps(value, ensure_ascii=False, sort_keys=True, allow_nan=False)
+
+
 @pytest.mark.asyncio
 @pytest.mark.parametrize("matched_count", [8, 10])
 async def test_lore_runtime_test_reports_truncated_matches(tmp_path, matched_count):
@@ -1483,6 +1487,163 @@ async def test_lore_runtime_export_uses_raw_json(monkeypatch, tmp_path):
     assert str(path).startswith(str(home))
     assert f'file: {path}' in response
     assert f'MEDIA:"{path}"' in response
+
+
+@pytest.mark.asyncio
+async def test_lore_runtime_native_raw_export_preserves_extensions_and_selective_logic(monkeypatch, tmp_path):
+    home = tmp_path / "home with space"
+    monkeypatch.setenv("HERMES_HOME", str(home))
+    cases = [
+        ("Logic any", {"selectiveLogic": 0}),
+        ("Logic not all", {"selectiveLogic": 1}),
+        ("Logic not any", {"selectiveLogic": 2}),
+        ("Logic all", {"selectiveLogic": 3}),
+        ("Logic off", {"selective": False, "selectiveLogic": 2}),
+        ("Logic bool", {"selectiveLogic": True}),
+    ]
+    raw_payload = {
+        "name": "Native Atlas",
+        "extensions": {
+            "book": {"source": "native", "revision": 1},
+            "missing_control": None,
+            "false_control": False,
+            "zero_control": 0,
+            "true_control": True,
+            "one_control": 1,
+        },
+        "entries": {
+            str(uid): {
+                "uid": uid,
+                "comment": title,
+                "content": "The moon is cracked.",
+                "key": ["moon"],
+                "keysecondary": ["night", "sky"],
+                "enabled": True,
+                "extensions": {
+                    "entry": title,
+                    "logic": flags.get("selectiveLogic"),
+                    "absent_marker": None,
+                    "disabled_marker": False,
+                    "zero_marker": 0,
+                    "enabled_marker": True,
+                    "one_marker": 1,
+                },
+                **flags,
+            }
+            for uid, (title, flags) in enumerate(cases)
+        },
+    }
+    snapshot = json.loads(json.dumps(raw_payload, ensure_ascii=False, sort_keys=True, allow_nan=False))
+    export_bytes = json.dumps(
+        snapshot, ensure_ascii=False, indent=2, allow_nan=False,
+    ).encode("utf-8")
+    db_path = tmp_path / "native.sqlite3"
+    session_key = "telegram:chat:chat-1:thread:main:user:user-1"
+    store = TavernStore(db_path)
+    store.start_session(session_key)
+    lorebook_id = store.save_lorebook(
+        ImportedLorebook(
+            name="Native Atlas",
+            source="native-json",
+            raw=raw_payload,
+            entries=tuple(
+                ImportedLorebookEntry(
+                    id=str(uid),
+                    title=title,
+                    content="The moon is cracked.",
+                    keys=("moon",),
+                    secondary_keys=("night", "sky"),
+                    raw=raw_payload["entries"][str(uid)],
+                )
+                for uid, (title, _flags) in enumerate(cases)
+            ),
+            id="native-atlas",
+        )
+    )
+    assert store.set_lorebook_entry_enabled(f"{lorebook_id}:0", False)
+
+    response = await TavernRuntime(store).handle_command(
+        RPCommand("lore", ["export", lorebook_id], f"/rp lore export {lorebook_id}"), Event(),
+    )
+    export_path = _extract_export_path(response)
+    assert export_path.read_bytes() == export_bytes
+    assert snapshot == raw_payload
+    assert _canonical_json(json.loads(export_bytes.decode("utf-8"))) == _canonical_json(snapshot)
+
+    fresh = TavernStore(tmp_path / "reimport.sqlite3")
+    fresh.start_session(session_key)
+    runtime = TavernRuntime(fresh)
+    event = Event()
+    imported = await runtime.handle_command(
+        RPCommand("lore", ["import", str(export_path)], "/rp lore import"), event,
+    )
+    bound = await runtime.handle_command(
+        RPCommand("lore", ["use", "Native Atlas"], "/rp lore use Native Atlas"), event,
+    )
+    assert "Imported ST lorebook: Native Atlas" in imported
+    assert "lorebook bound" in bound
+
+    fresh = TavernStore(tmp_path / "reimport.sqlite3")
+    runtime = TavernRuntime(fresh)
+    probes = {
+        ("moon",): [
+            ("Logic any", "- Logic any: secondary key filter miss | position=before_char"),
+            ("Logic not all", "+ Logic not all: key match: moon | position=before_char"),
+            ("Logic not any", "+ Logic not any: key match: moon | position=before_char"),
+            ("Logic all", "- Logic all: secondary key filter miss (all) | position=before_char"),
+            ("Logic off", "+ Logic off: key match: moon | position=before_char"),
+            ("Logic bool", "- Logic bool: secondary key filter miss | position=before_char"),
+        ],
+        ("moon", "night"): [
+            ("Logic any", "+ Logic any: key match: moon | position=before_char"),
+            ("Logic not all", "+ Logic not all: key match: moon | position=before_char"),
+            ("Logic not any", "- Logic not any: secondary key filter miss (not any) | position=before_char"),
+            ("Logic all", "- Logic all: secondary key filter miss (all) | position=before_char"),
+            ("Logic off", "+ Logic off: key match: moon | position=before_char"),
+            ("Logic bool", "+ Logic bool: key match: moon | position=before_char"),
+        ],
+        ("moon", "night", "sky"): [
+            ("Logic any", "+ Logic any: key match: moon | position=before_char"),
+            ("Logic not all", "- Logic not all: secondary key filter miss (not all) | position=before_char"),
+            ("Logic not any", "- Logic not any: secondary key filter miss (not any) | position=before_char"),
+            ("Logic all", "+ Logic all: key match: moon | position=before_char"),
+            ("Logic off", "+ Logic off: key match: moon | position=before_char"),
+            ("Logic bool", "+ Logic bool: key match: moon | position=before_char"),
+        ],
+    }
+    for words, expected in probes.items():
+        result = await runtime.handle_command(
+            RPCommand("lore", ["test", *words], "/rp lore test " + " ".join(words)), event,
+        )
+        lines = result.splitlines()
+        actual = sorted(
+            (line[4:].split(":", 1)[0], line.strip())
+            for line in lines
+            if line.startswith("  + ") or line.startswith("  - ")
+        )
+        assert actual == sorted((title, line) for title, line in expected)
+        assert len(actual) == 6
+        assert len({title for title, _line in actual}) == 6
+
+    book = fresh.get_lorebook("Native Atlas")
+    assert book is not None
+    assert _canonical_json(json.loads(book["raw_json"])) == _canonical_json(snapshot)
+    stored = fresh.list_lorebook_entries(book["id"])
+    assert len(stored) == 6
+    by_title = {entry["title"]: entry for entry in stored}
+    assert set(by_title) == {title for title, _flags in cases}
+    for title, _flags in cases:
+        row = by_title[title]
+        expected = next(item for item in snapshot["entries"].values() if item["comment"] == title)
+        assert row["enabled"] == 1
+        assert _canonical_json(json.loads(row["raw_json"])) == _canonical_json(expected)
+
+    book_only = deepcopy(snapshot)
+    book_only["extensions"]["true_control"] = 1
+    assert _canonical_json(book_only) != _canonical_json(snapshot)
+    row_only = deepcopy(next(iter(snapshot["entries"].values())))
+    row_only["enabled"] = 1
+    assert _canonical_json(row_only) != _canonical_json(next(iter(snapshot["entries"].values())))
 
 
 @pytest.mark.asyncio
