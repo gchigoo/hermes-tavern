@@ -1399,6 +1399,21 @@ async def test_lore_runtime_honors_persisted_selective_logic(tmp_path):
     assert "+ Logic all: key match: moon" in complete
     assert "- Logic not all: secondary key filter miss (not all)" in complete
 
+    primary_lines = primary.splitlines()
+    assert "  - Logic any: secondary key filter miss | selective-logic=any | position=before_char" in primary_lines
+    assert "  + Logic not all: key match: moon | selective-logic=not-all | position=before_char" in primary_lines
+    assert "  + Logic not any: key match: moon | selective-logic=not-any | position=before_char" in primary_lines
+    assert "  - Logic all: secondary key filter miss (all) | selective-logic=all | position=before_char" in primary_lines
+    assert "  + Logic off: key match: moon | secondary-filter=off | position=before_char" in primary_lines
+    assert "  - Logic bool: secondary key filter miss | selective-logic=any | position=before_char" in primary_lines
+    assert "selective-logic" not in next(line for line in primary_lines if "Logic off:" in line)
+    both_lines = both.splitlines()
+    assert "  - Logic not any: secondary key filter miss (not any) | selective-logic=not-any | position=before_char" in both_lines
+    assert "  + Logic bool: key match: moon | selective-logic=any | position=before_char" in both_lines
+    complete_lines = complete.splitlines()
+    assert "  - Logic not all: secondary key filter miss (not all) | selective-logic=not-all | position=before_char" in complete_lines
+    assert "  + Logic all: key match: moon | selective-logic=all | position=before_char" in complete_lines
+
     book = store.get_lorebook("Atlas")
     assert book is not None
     inspected = await runtime.handle_command(
@@ -1430,6 +1445,44 @@ async def test_lore_runtime_honors_persisted_selective_logic(tmp_path):
     assert bool_lines
     assert all("selective-logic=any" in line for line in bool_lines)
     assert all("not-all" not in line and "not-any" not in line for line in bool_lines)
+
+
+@pytest.mark.asyncio
+async def test_lore_test_keeps_plain_line_without_usable_secondary_keys(tmp_path):
+    store = TavernStore(tmp_path / "tavern.sqlite3")
+    session_key = "telegram:chat:chat-1:thread:main:user:user-1"
+    store.start_session(session_key)
+    entries = (
+        ImportedLorebookEntry(
+            id="plain", title="Plain", content="Content", keys=("moon",),
+        ),
+        ImportedLorebookEntry(
+            id="blank", title="Blank", content="Content", keys=("moon",),
+            secondary_keys=(" ", ""), raw={"selective": False},
+        ),
+        ImportedLorebookEntry(
+            id="miss", title="Miss", content="Content", keys=("tide",),
+            secondary_keys=(" ",), raw={"selectiveLogic": 2},
+        ),
+    )
+    lorebook_id = store.save_lorebook(
+        ImportedLorebook(name="Atlas", source="test", raw={"name": "Atlas"}, entries=entries, id="atlas")
+    )
+    store.set_session_lorebook(session_key, lorebook_id)
+
+    tested = await TavernRuntime(store).handle_command(
+        RPCommand("lore", ["test", "moon"], "/rp lore test moon"), Event(),
+    )
+
+    lines = tested.splitlines()
+    assert lines[0] == "Lorebook test: 2 matched, 1 excluded, tokens: 2"
+    assert "  + Plain: key match: moon | position=before_char" in lines
+    assert "  + Blank: key match: moon | position=before_char" in lines
+    assert "  - Miss: no primary key match | position=before_char" in lines
+    assert lines[-1] == "debug: /rp lore debug"
+    assert "secondary-filter=" not in tested
+    assert "selective-logic=" not in tested
+    assert "secondary-keys=" not in tested
 
 
 @pytest.mark.asyncio
@@ -1587,28 +1640,28 @@ async def test_lore_runtime_native_raw_export_preserves_extensions_and_selective
     runtime = TavernRuntime(fresh)
     probes = {
         ("moon",): [
-            ("Logic any", "- Logic any: secondary key filter miss | position=before_char"),
-            ("Logic not all", "+ Logic not all: key match: moon | position=before_char"),
-            ("Logic not any", "+ Logic not any: key match: moon | position=before_char"),
-            ("Logic all", "- Logic all: secondary key filter miss (all) | position=before_char"),
-            ("Logic off", "+ Logic off: key match: moon | position=before_char"),
-            ("Logic bool", "- Logic bool: secondary key filter miss | position=before_char"),
+            ("Logic any", "- Logic any: secondary key filter miss | selective-logic=any | position=before_char"),
+            ("Logic not all", "+ Logic not all: key match: moon | selective-logic=not-all | position=before_char"),
+            ("Logic not any", "+ Logic not any: key match: moon | selective-logic=not-any | position=before_char"),
+            ("Logic all", "- Logic all: secondary key filter miss (all) | selective-logic=all | position=before_char"),
+            ("Logic off", "+ Logic off: key match: moon | secondary-filter=off | position=before_char"),
+            ("Logic bool", "- Logic bool: secondary key filter miss | selective-logic=any | position=before_char"),
         ],
         ("moon", "night"): [
-            ("Logic any", "+ Logic any: key match: moon | position=before_char"),
-            ("Logic not all", "+ Logic not all: key match: moon | position=before_char"),
-            ("Logic not any", "- Logic not any: secondary key filter miss (not any) | position=before_char"),
-            ("Logic all", "- Logic all: secondary key filter miss (all) | position=before_char"),
-            ("Logic off", "+ Logic off: key match: moon | position=before_char"),
-            ("Logic bool", "+ Logic bool: key match: moon | position=before_char"),
+            ("Logic any", "+ Logic any: key match: moon | selective-logic=any | position=before_char"),
+            ("Logic not all", "+ Logic not all: key match: moon | selective-logic=not-all | position=before_char"),
+            ("Logic not any", "- Logic not any: secondary key filter miss (not any) | selective-logic=not-any | position=before_char"),
+            ("Logic all", "- Logic all: secondary key filter miss (all) | selective-logic=all | position=before_char"),
+            ("Logic off", "+ Logic off: key match: moon | secondary-filter=off | position=before_char"),
+            ("Logic bool", "+ Logic bool: key match: moon | selective-logic=any | position=before_char"),
         ],
         ("moon", "night", "sky"): [
-            ("Logic any", "+ Logic any: key match: moon | position=before_char"),
-            ("Logic not all", "- Logic not all: secondary key filter miss (not all) | position=before_char"),
-            ("Logic not any", "- Logic not any: secondary key filter miss (not any) | position=before_char"),
-            ("Logic all", "+ Logic all: key match: moon | position=before_char"),
-            ("Logic off", "+ Logic off: key match: moon | position=before_char"),
-            ("Logic bool", "+ Logic bool: key match: moon | position=before_char"),
+            ("Logic any", "+ Logic any: key match: moon | selective-logic=any | position=before_char"),
+            ("Logic not all", "- Logic not all: secondary key filter miss (not all) | selective-logic=not-all | position=before_char"),
+            ("Logic not any", "- Logic not any: secondary key filter miss (not any) | selective-logic=not-any | position=before_char"),
+            ("Logic all", "+ Logic all: key match: moon | selective-logic=all | position=before_char"),
+            ("Logic off", "+ Logic off: key match: moon | secondary-filter=off | position=before_char"),
+            ("Logic bool", "+ Logic bool: key match: moon | selective-logic=any | position=before_char"),
         ],
     }
     for words, expected in probes.items():
@@ -3344,9 +3397,9 @@ async def test_lore_runtime_selective_false_skips_secondary_regex_rejection_acro
 
     tested_lines = tested.splitlines()
     assert "Lorebook test: 1 matched, 2 excluded," in tested_lines[0]
-    assert f"  + SelectiveOff: key match: {primary_keys[0]} | position=before_char" in tested_lines
-    assert f"  - SelectiveOn: {expected_rejection} | position=before_char" in tested_lines
-    assert f"  - SelectiveDefault: {expected_rejection} | position=before_char" in tested_lines
+    assert f"  + SelectiveOff: key match: {primary_keys[0]} | secondary-filter=off | position=before_char" in tested_lines
+    assert f"  - SelectiveOn: {expected_rejection} | selective-logic=any | position=before_char" in tested_lines
+    assert f"  - SelectiveDefault: {expected_rejection} | selective-logic=any | position=before_char" in tested_lines
     assert shared_content not in tested
 
     debug_lines = {
@@ -3449,10 +3502,10 @@ async def test_lore_runtime_selective_false_skips_executable_secondary_regex_acr
 
     tested_lines = tested.splitlines()
     assert "Lorebook test: 1 matched, 2 excluded," in tested_lines[0]
-    assert "  + SelectiveOff: key match: mo+n | position=before_char" in tested_lines
+    assert "  + SelectiveOff: key match: mo+n | secondary-filter=off | position=before_char" in tested_lines
     for control_title in ("SelectiveOn", "SelectiveDefault"):
         prefix = f"  - {control_title}: "
-        suffix = " | position=before_char"
+        suffix = " | selective-logic=any | position=before_char"
         matching = [line for line in tested_lines if line.startswith(prefix) and line.endswith(suffix)]
         assert len(matching) == 1
         reason = matching[0].removeprefix(prefix).removesuffix(suffix)
@@ -4016,7 +4069,7 @@ async def test_lore_runtime_selective_false_valid_regex_primary_ignores_nested_s
     ]
     tested_lines = tested.splitlines()
     assert "Lorebook test: 1 matched, 0 excluded," in tested_lines[0]
-    assert "  + EntryOne: key match: mo+n | position=before_char" in tested_lines
+    assert "  + EntryOne: key match: mo+n | secondary-filter=off | position=before_char" in tested_lines
     assert content not in tested
     assert searched == ["mo+n", "mo+n"]
 
@@ -4187,10 +4240,13 @@ async def test_lore_inspect_reports_nested_secondary_keys_with_persisted_selecti
     )
 
     tested_lines = tested.splitlines()
-    assert "  - LogicNotAny: invalid key nesting | position=before_char" in tested_lines
-    assert "  - SelectiveOmitted: invalid key nesting | position=before_char" in tested_lines
-    assert "  - LogicBool: invalid key nesting | position=before_char" in tested_lines
-    assert "  + SelectiveOff: key match: moon | position=before_char" in tested_lines
+    assert "  - LogicNotAny: invalid key nesting | selective-logic=not-any | position=before_char" in tested_lines
+    assert "  - SelectiveOmitted: invalid key nesting | selective-logic=any | position=before_char" in tested_lines
+    assert "  - LogicBool: invalid key nesting | selective-logic=any | position=before_char" in tested_lines
+    assert "  + SelectiveOff: key match: moon | secondary-filter=off | position=before_char" in tested_lines
+    assert "selective-logic" not in next(line for line in tested_lines if "SelectiveOff:" in line)
+    assert '["moon"]' not in tested
+    assert "secondary-keys=" not in tested
 
 
 @pytest.mark.asyncio
@@ -4273,8 +4329,8 @@ async def test_lore_runtime_selective_on_valid_regex_primary_rejects_nested_seco
     assert modules == []
     tested_lines = tested.splitlines()
     assert "Lorebook test: 0 matched, 2 excluded," in tested_lines[0]
-    assert "  - SelectiveOn: invalid key nesting | position=before_char" in tested_lines
-    assert "  - SelectiveOmitted: invalid key nesting | position=before_char" in tested_lines
+    assert "  - SelectiveOn: invalid key nesting | selective-logic=any | position=before_char" in tested_lines
+    assert "  - SelectiveOmitted: invalid key nesting | selective-logic=any | position=before_char" in tested_lines
     assert content not in tested
     assert searched == []
 

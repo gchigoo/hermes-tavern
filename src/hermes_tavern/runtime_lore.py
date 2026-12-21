@@ -38,6 +38,19 @@ def _selective_logic_label(raw: Any) -> str:
     return _SELECTIVE_LOGIC_LABELS[selective_logic(raw)]
 
 
+def _secondary_filter_test_suffix(entry: Any) -> str:
+    if not isinstance(entry, dict):
+        return ""
+    secondary, secondary_nesting_invalid = _debug_stored_lore_keys(
+        entry.get("secondary_keys_json")
+    )
+    if not secondary and not secondary_nesting_invalid:
+        return ""
+    if stored_flag_is_false(entry.get("raw_json"), "selective"):
+        return " | secondary-filter=off"
+    return f" | selective-logic={_selective_logic_label(entry.get('raw_json'))}"
+
+
 def _parse_ref_limit_page(args: list[str], *, default_limit: int, max_limit: int) -> tuple[str, int, int] | None:
     """Parse `<ref> [limit] [page]` while allowing spaces in ref names."""
     parts = list(args)
@@ -458,6 +471,7 @@ def lore_test(runtime: Any, command: RPCommand, event: Any) -> str:
     if not message:
         return "Usage: /rp lore test <message>"
     entries = runtime.store.list_lorebook_entries(session["lorebook_id"])
+    entries_by_id = {str(entry.get("id") or ""): entry for entry in entries}
     result = match_lorebook_entries(entries, message)
     lines = [
         f"Lorebook test: {len(result.matches)} matched, {len(result.excluded)} excluded, tokens: {result.token_budget}",
@@ -470,7 +484,8 @@ def lore_test(runtime: Any, command: RPCommand, event: Any) -> str:
             reason = mobile_preview(raw_reason, len(raw_reason))
             raw_position = display_lore_position(match.position)
             position = mobile_preview(raw_position, len(raw_position)) or "before_char"
-            lines.append(f"  + {title}: {reason} | position={position}")
+            suffix = _secondary_filter_test_suffix(entries_by_id.get(match.entry_id))
+            lines.append(f"  + {title}: {reason}{suffix} | position={position}")
         if len(result.matches) > 8:
             lines.append(f"  ... {len(result.matches) - 8} more matched")
     else:
@@ -483,7 +498,8 @@ def lore_test(runtime: Any, command: RPCommand, event: Any) -> str:
             reason = mobile_preview(raw_reason, len(raw_reason))
             raw_position = display_lore_position(match.position)
             position = mobile_preview(raw_position, len(raw_position)) or "before_char"
-            lines.append(f"  - {title}: {reason} | position={position}")
+            suffix = _secondary_filter_test_suffix(entries_by_id.get(match.entry_id))
+            lines.append(f"  - {title}: {reason}{suffix} | position={position}")
         if len(result.excluded) > 8:
             lines.append(f"  ... {len(result.excluded) - 8} more excluded")
     lines.append("debug: /rp lore debug")
