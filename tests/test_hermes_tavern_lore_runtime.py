@@ -2746,7 +2746,7 @@ async def test_lore_runtime_inspect_and_debug_tolerate_bad_key_json(tmp_path):
     for title in ("MalformedKeys", "NonArrayKeys", "DeepPrimaryKeys"):
         assert f"{title} [enabled]: keys=[none]" in inspected
         assert f"{title}: enabled, keys=[]" in debug
-    assert "DeepSecondaryKeys [enabled]: keys=[valid-primary-key]" in inspected
+    assert "DeepSecondaryKeys [enabled, selective-logic=any, invalid key nesting]: keys=[valid-primary-key]" in inspected
     assert "DeepSecondaryKeys: enabled, keys=['valid-primary-key']" in debug
 
 
@@ -4016,6 +4016,128 @@ async def test_lore_runtime_selective_false_valid_regex_primary_ignores_nested_s
     assert store.get_lorebook(lorebook_id) == lorebook_before
     assert store.list_lorebook_entries(lorebook_id) == entries_before
     assert store.get_active_session(session_key) == session_before
+
+
+
+@pytest.mark.asyncio
+async def test_lore_inspect_reports_nested_secondary_keys_with_persisted_selective_logic(tmp_path):
+    """Inspect reports active nested secondary keys and the persisted selective logic."""
+    store = TavernStore(tmp_path / "tavern.sqlite3")
+    session_key = "telegram:chat:chat-1:thread:main:user:user-1"
+    store.start_session(session_key)
+    runtime = TavernRuntime(store)
+    nested_secondary = ["moon", ["moon"]]
+    lorebook_id = store.save_lorebook(
+        ImportedLorebook(
+            name="Nested Inspect",
+            source="test",
+            raw={"name": "Nested Inspect"},
+            entries=(
+                ImportedLorebookEntry(
+                    id="not-any",
+                    title="LogicNotAny",
+                    content="Not any lore",
+                    keys=("moon",),
+                    secondary_keys=("moon",),
+                    insertion_order=0,
+                    raw={"selectiveLogic": 2},
+                ),
+                ImportedLorebookEntry(
+                    id="omitted",
+                    title="SelectiveOmitted",
+                    content="Omitted lore",
+                    keys=("moon",),
+                    secondary_keys=("moon",),
+                    insertion_order=1,
+                    raw={},
+                ),
+                ImportedLorebookEntry(
+                    id="bool-logic",
+                    title="LogicBool",
+                    content="Bool lore",
+                    keys=("moon",),
+                    secondary_keys=("moon",),
+                    insertion_order=2,
+                    raw={"selectiveLogic": True},
+                ),
+                ImportedLorebookEntry(
+                    id="selective-off",
+                    title="SelectiveOff",
+                    content="Off lore",
+                    keys=("moon",),
+                    secondary_keys=("moon",),
+                    insertion_order=3,
+                    raw={"selective": False, "selectiveLogic": 2},
+                ),
+                ImportedLorebookEntry(
+                    id="healthy",
+                    title="HealthyMoon",
+                    content="Healthy lore",
+                    keys=("moon",),
+                    secondary_keys=("tide",),
+                    insertion_order=4,
+                    raw={},
+                ),
+            ),
+            id="nested-inspect",
+        )
+    )
+    with store.connect() as conn:
+        for title in ("LogicNotAny", "SelectiveOmitted", "LogicBool", "SelectiveOff"):
+            updated = conn.execute(
+                "UPDATE lorebook_entries SET secondary_keys_json = ? WHERE lorebook_id = ? AND title = ?",
+                (json.dumps(nested_secondary), lorebook_id, title),
+            )
+            assert updated.rowcount == 1
+        stored = conn.execute(
+            "SELECT title, secondary_keys_json, raw_json FROM lorebook_entries WHERE lorebook_id = ? ORDER BY insertion_order",
+            (lorebook_id,),
+        ).fetchall()
+    assert [json.loads(row["secondary_keys_json"]) for row in stored[:4]] == [nested_secondary] * 4
+    assert json.loads(stored[0]["raw_json"])["selectiveLogic"] == 2
+    assert "selective" not in json.loads(stored[1]["raw_json"])
+    assert json.loads(stored[2]["raw_json"])["selectiveLogic"] is True
+    assert json.loads(stored[3]["raw_json"])["selective"] is False
+    store.set_session_lorebook(session_key, lorebook_id)
+
+    inspected = await runtime.handle_command(
+        RPCommand("lore", ["inspect", lorebook_id, "20"], f"/rp lore inspect {lorebook_id} 20"),
+        Event(),
+    )
+    tested = await runtime.handle_command(
+        RPCommand("lore", ["test", "moon"], "/rp lore test moon"),
+        Event(),
+    )
+
+    inspect_lines = {
+        line.split(" [", 1)[0].removeprefix("  - "): line
+        for line in inspected.splitlines()
+        if line.startswith("  - ")
+    }
+    assert "selective-logic=not-any" in inspect_lines["LogicNotAny"]
+    assert "invalid key nesting" in inspect_lines["LogicNotAny"]
+    assert "selective-logic=any" in inspect_lines["SelectiveOmitted"]
+    assert "invalid key nesting" in inspect_lines["SelectiveOmitted"]
+    assert "selective-logic=any" in inspect_lines["LogicBool"]
+    assert "invalid key nesting" in inspect_lines["LogicBool"]
+    assert "secondary-filter=off" in inspect_lines["SelectiveOff"]
+    assert "invalid key nesting" not in inspect_lines["SelectiveOff"]
+    assert "selective-logic" not in inspect_lines["SelectiveOff"]
+    for title in ("LogicNotAny", "SelectiveOmitted", "LogicBool", "SelectiveOff"):
+        assert "secondary-keys=" not in inspect_lines[title]
+        assert '["moon"]' not in inspect_lines[title]
+        assert "keys=[moon]" in inspect_lines[title]
+    assert (
+        "HealthyMoon [enabled, secondary=1, selective-logic=any]: keys=[moon] secondary-keys=[tide]"
+        in inspect_lines["HealthyMoon"]
+    )
+    assert "invalid key nesting" not in inspect_lines["HealthyMoon"]
+
+    tested_lines = tested.splitlines()
+    assert "  - LogicNotAny: invalid key nesting | position=before_char" in tested_lines
+    assert "  - SelectiveOmitted: invalid key nesting | position=before_char" in tested_lines
+    assert "  - LogicBool: invalid key nesting | position=before_char" in tested_lines
+    assert "  + SelectiveOff: key match: moon | position=before_char" in tested_lines
 
 
 @pytest.mark.asyncio

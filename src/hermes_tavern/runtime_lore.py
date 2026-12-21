@@ -355,7 +355,9 @@ def lore_inspect(runtime: Any, command: RPCommand) -> str:
     ]
     for entry in page_entries:
         keys = _safe_lore_keys(entry.get("keys_json"))
-        secondary = _safe_lore_keys(entry.get("secondary_keys_json"))
+        secondary, secondary_nesting_invalid = _debug_stored_lore_keys(
+            entry.get("secondary_keys_json")
+        )
         key_text = ", ".join(mobile_preview(k, len(k)) for k in keys[:3]) or "none"
         if len(keys) > 3:
             key_text += f", ... (+{len(keys) - 3})"
@@ -369,9 +371,10 @@ def lore_inspect(runtime: Any, command: RPCommand) -> str:
         if _as_status_bool(entry.get("regex")):
             flags.append("regex")
         secondary_preview_suffix = ""
+        selective_off = stored_flag_is_false(entry.get("raw_json"), "selective")
         if secondary:
             flags.append(f"secondary={len(secondary)}")
-            if stored_flag_is_false(entry.get("raw_json"), "selective"):
+            if selective_off:
                 flags.append("secondary-filter=off")
             else:
                 flags.append(f"selective-logic={_selective_logic_label(entry.get('raw_json'))}")
@@ -379,6 +382,12 @@ def lore_inspect(runtime: Any, command: RPCommand) -> str:
             if len(secondary) > 3:
                 secondary_text += f", ... (+{len(secondary) - 3})"
             secondary_preview_suffix = f" secondary-keys=[{secondary_text}]"
+        elif secondary_nesting_invalid:
+            if selective_off:
+                flags.append("secondary-filter=off")
+            else:
+                flags.append(f"selective-logic={_selective_logic_label(entry.get('raw_json'))}")
+                flags.append("invalid key nesting")
         content = entry.get("content")
         preview = mobile_preview(content if isinstance(content, str) else "", 72)
         order = _display_insertion_order(entry.get("insertion_order"))
