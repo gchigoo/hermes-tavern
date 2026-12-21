@@ -2747,7 +2747,13 @@ async def test_lore_runtime_inspect_and_debug_tolerate_bad_key_json(tmp_path):
         assert f"{title} [enabled]: keys=[none]" in inspected
         assert f"{title}: enabled, keys=[]" in debug
     assert "DeepSecondaryKeys [enabled, selective-logic=any, invalid key nesting]: keys=[valid-primary-key]" in inspected
-    assert "DeepSecondaryKeys: enabled, keys=['valid-primary-key']" in debug
+    deep_secondary_line = next(line for line in debug_lines if "DeepSecondaryKeys" in line)
+    assert deep_secondary_line == (
+        "  - DeepSecondaryKeys: enabled, keys=['valid-primary-key'], selective-logic=any, "
+        "order=0, position=before_char, invalid key nesting"
+    )
+    assert "deep-secondary-key" not in deep_secondary_line
+    assert "secondary-keys=" not in deep_secondary_line
 
 
 @pytest.mark.asyncio
@@ -3704,6 +3710,8 @@ async def test_lore_debug_regex_rejection_reason_precedence(
         assert detail.endswith(", order=0, position=before_char")
         assert "regex rejected" not in debug
     else:
+        marker = ", secondary-filter=off" if selective_off else ", selective-logic=any"
+        assert marker in detail
         assert detail.endswith(f", order=0, position=before_char, {expected_rejection}")
         assert "regex error" not in debug
         if not expected_rejection.startswith("regex "):
@@ -3836,14 +3844,24 @@ async def test_lore_debug_invalid_secondary_nesting_matches_literal_and_empty_pr
     assert detail.startswith("  - EntryOne: ")
     assert state_fragment in detail
     assert "secondary=" not in detail
-    assert "secondary-filter=off" not in detail
     assert _LORE_DEBUG_LEAK not in debug
     assert "regex rejected" not in debug
     assert "regex error" not in debug
-    if matcher_reason == "invalid key nesting":
-        assert detail.endswith(f", order=0, position=before_char, {matcher_reason}")
+    if raw.get("selective") is False:
+        assert "secondary-filter=off" in detail
+        assert "selective-logic" not in detail
     else:
-        assert detail.endswith(", order=0, position=before_char")
+        assert "selective-logic=any" in detail
+        assert "secondary-filter=off" not in detail
+    if matcher_reason == "invalid key nesting":
+        assert detail.endswith(
+            f", selective-logic=any, order=0, position=before_char, {matcher_reason}"
+        )
+    elif raw.get("selective") is False:
+        assert detail.endswith(", secondary-filter=off, order=0, position=before_char")
+        assert "invalid key nesting" not in debug
+    else:
+        assert detail.endswith(", selective-logic=any, order=0, position=before_char")
         assert "invalid key nesting" not in debug
     if matcher_matched:
         assert [item.reason for item in matched.matches] == [matcher_reason]
@@ -3912,9 +3930,12 @@ async def test_lore_debug_selective_false_nested_secondary_still_reports_primary
     assert detail.startswith("  - EntryOne: ")
     assert "enabled [regex]" in detail
     assert "secondary=" not in detail
-    assert "secondary-filter=off" not in detail
+    assert "secondary-filter=off" in detail
+    assert "selective-logic" not in detail
     assert "invalid key nesting" not in debug
-    assert detail.endswith(", order=0, position=before_char, regex rejected: nested quantifier")
+    assert detail.endswith(
+        ", secondary-filter=off, order=0, position=before_char, regex rejected: nested quantifier"
+    )
     assert _LORE_DEBUG_LEAK not in debug
     assert matched.matches == ()
     assert [item.reason for item in matched.excluded] == ["regex rejected: nested quantifier"]
@@ -4005,11 +4026,12 @@ async def test_lore_runtime_selective_false_valid_regex_primary_ignores_nested_s
     assert detail.startswith("  - EntryOne: ")
     assert "enabled [regex]" in detail
     assert "secondary=" not in detail
-    assert "secondary-filter=off" not in detail
+    assert "secondary-filter=off" in detail
+    assert "selective-logic" not in detail
     assert "invalid key nesting" not in debug
     assert "regex rejected" not in debug
     assert "regex error" not in debug
-    assert detail.endswith(", order=0, position=before_char")
+    assert detail.endswith(", secondary-filter=off, order=0, position=before_char")
     assert content not in debug
     assert activation_scans == ["mo+n", "mo+n"]
     assert scanned == ["mo+n", "mo+n", "mo+n"]
@@ -4104,6 +4126,7 @@ async def test_lore_inspect_reports_nested_secondary_keys_with_persisted_selecti
         RPCommand("lore", ["inspect", lorebook_id, "20"], f"/rp lore inspect {lorebook_id} 20"),
         Event(),
     )
+    debug = await runtime.handle_command(RPCommand("lore", ["debug"], "/rp lore debug"), Event())
     tested = await runtime.handle_command(
         RPCommand("lore", ["test", "moon"], "/rp lore test moon"),
         Event(),
@@ -4132,6 +4155,36 @@ async def test_lore_inspect_reports_nested_secondary_keys_with_persisted_selecti
         in inspect_lines["HealthyMoon"]
     )
     assert "invalid key nesting" not in inspect_lines["HealthyMoon"]
+
+    debug_lines = {
+        line.split(": ", 1)[0].removeprefix("  - "): line
+        for line in debug.splitlines()
+        if line.startswith("  - ")
+    }
+    assert debug_lines["LogicNotAny"].endswith(
+        ", selective-logic=not-any, order=0, position=before_char, invalid key nesting"
+    )
+    assert debug_lines["SelectiveOmitted"].endswith(
+        ", selective-logic=any, order=1, position=before_char, invalid key nesting"
+    )
+    assert debug_lines["LogicBool"].endswith(
+        ", selective-logic=any, order=2, position=before_char, invalid key nesting"
+    )
+    assert "secondary-filter=off" in debug_lines["SelectiveOff"]
+    assert "selective-logic" not in debug_lines["SelectiveOff"]
+    assert "invalid key nesting" not in debug_lines["SelectiveOff"]
+    assert debug_lines["SelectiveOff"].endswith(
+        ", secondary-filter=off, order=3, position=before_char"
+    )
+    for title in ("LogicNotAny", "SelectiveOmitted", "LogicBool", "SelectiveOff"):
+        assert "secondary=" not in debug_lines[title]
+        assert "secondary-keys=" not in debug_lines[title]
+        assert '["moon"]' not in debug_lines[title]
+    assert (
+        "  - HealthyMoon: enabled, keys=['moon'], secondary=1, selective-logic=any, "
+        "secondary-keys=['tide'], order=4, position=before_char"
+        in debug_lines["HealthyMoon"]
+    )
 
     tested_lines = tested.splitlines()
     assert "  - LogicNotAny: invalid key nesting | position=before_char" in tested_lines
@@ -4232,7 +4285,10 @@ async def test_lore_runtime_selective_on_valid_regex_primary_rejects_nested_seco
         assert "enabled [regex]" in detail
         assert "secondary=" not in detail
         assert "secondary-filter=off" not in detail
-        assert detail.endswith(", order=0, position=before_char, invalid key nesting")
+        assert "selective-logic=any" in detail
+        assert detail.endswith(
+            ", selective-logic=any, order=0, position=before_char, invalid key nesting"
+        )
     assert "regex rejected" not in debug
     assert "regex error" not in debug
     assert content not in debug

@@ -602,6 +602,10 @@ def lore_debug(runtime: Any, event: Any) -> str:
         elif secondary_nesting_invalid:
             # 折叠后的空列表仍要读取 selective，关闭的过滤器不按激活嵌套处理。
             selective_off = stored_flag_is_false(entry.get("raw_json"), "selective")
+            if selective_off:
+                line += ", secondary-filter=off"
+            else:
+                line += f", selective-logic={_selective_logic_label(entry.get('raw_json'))}"
         line += f", order={order}, position={display}"
         # 空正文或有效概率<=0 时与匹配器一致，在扫描激活键之前短路。
         content = str(entry.get("content") or "")
