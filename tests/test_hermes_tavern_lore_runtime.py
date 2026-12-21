@@ -1625,6 +1625,36 @@ async def test_lore_runtime_native_raw_export_preserves_extensions_and_selective
         assert len(actual) == 6
         assert len({title for title, _line in actual}) == 6
 
+    inspected = await runtime.handle_command(
+        RPCommand("lore", ["inspect", "Native Atlas", "20"], "/rp lore inspect Native Atlas 20"), event,
+    )
+    debugged = await runtime.handle_command(
+        RPCommand("lore", ["debug"], "/rp lore debug"), event,
+    )
+    for label, logic in (
+        ("Logic any", "any"),
+        ("Logic not all", "not-all"),
+        ("Logic not any", "not-any"),
+        ("Logic all", "all"),
+        ("Logic bool", "any"),
+    ):
+        assert f"{label} [enabled, secondary=2, selective-logic={logic}]:" in inspected
+        assert (
+            f"  - {label}: enabled, keys=['moon'], secondary=2, selective-logic={logic}, "
+            "secondary-keys=['night', 'sky'], order="
+        ) in debugged
+    assert "Logic off [enabled, secondary=2, secondary-filter=off]:" in inspected
+    assert "selective-logic" not in next(
+        line for line in inspected.splitlines() if line.startswith("  - Logic off")
+    )
+    off_debug = next(line for line in debugged.splitlines() if "Logic off:" in line)
+    assert "secondary-filter=off" in off_debug
+    assert "selective-logic" not in off_debug
+    bool_lines = [line for line in inspected.splitlines() + debugged.splitlines() if "Logic bool" in line]
+    assert bool_lines
+    assert all("selective-logic=any" in line for line in bool_lines)
+    assert all("not-all" not in line and "not-any" not in line for line in bool_lines)
+
     book = fresh.get_lorebook("Native Atlas")
     assert book is not None
     assert _canonical_json(json.loads(book["raw_json"])) == _canonical_json(snapshot)
