@@ -15,53 +15,23 @@ from hermes_tavern.import_policy import resolve_import_path
 from hermes_tavern.importers.lorebooks import import_lorebook_file
 from hermes_tavern.importers.presets import coerce_legacy_enabled
 from hermes_tavern.lorebook import (
+    debug_stored_lore_keys,
     display_lore_position,
     effective_lore_probability,
     match_lorebook_entries,
     regex_key_rejection_reason,
+    secondary_filter_debug_suffix,
     selective_logic,
+    selective_logic_label,
     stored_flag_is_false,
 )
 
 from hermes_tavern.runtime_utils import mobile_preview
 
 
-_SELECTIVE_LOGIC_LABELS = {
-    0: "any",
-    1: "not-all",
-    2: "not-any",
-    3: "all",
-}
-
-
-def _selective_logic_label(raw: Any) -> str:
-    return _SELECTIVE_LOGIC_LABELS[selective_logic(raw)]
-
-
-def _secondary_filter_test_suffix(
-    entry: Any, reason: str, secondary_filter_reached: bool,
-) -> str:
-    if not secondary_filter_reached:
-        return ""
-    if reason != "invalid key nesting" and not reason.startswith((
-        "key match:",
-        "secondary key filter miss",
-        "regex rejected:",
-        "regex error:",
-        "probability miss (",
-        "token budget exceeded",
-    )):
-        return ""
-    if not isinstance(entry, dict):
-        return ""
-    secondary, secondary_nesting_invalid = _debug_stored_lore_keys(
-        entry.get("secondary_keys_json")
-    )
-    if not secondary and not secondary_nesting_invalid:
-        return ""
-    if stored_flag_is_false(entry.get("raw_json"), "selective"):
-        return " | secondary-filter=off"
-    return f" | selective-logic={_selective_logic_label(entry.get('raw_json'))}"
+_selective_logic_label = selective_logic_label
+_secondary_filter_test_suffix = secondary_filter_debug_suffix
+_debug_stored_lore_keys = debug_stored_lore_keys
 
 
 def _parse_ref_limit_page(args: list[str], *, default_limit: int, max_limit: int) -> tuple[str, int, int] | None:
@@ -484,7 +454,6 @@ def lore_test(runtime: Any, command: RPCommand, event: Any) -> str:
     if not message:
         return "Usage: /rp lore test <message>"
     entries = runtime.store.list_lorebook_entries(session["lorebook_id"])
-    entries_by_id = {str(entry.get("id") or ""): entry for entry in entries}
     result = match_lorebook_entries(entries, message)
     lines = [
         f"Lorebook test: {len(result.matches)} matched, {len(result.excluded)} excluded, tokens: {result.token_budget}",
@@ -498,7 +467,7 @@ def lore_test(runtime: Any, command: RPCommand, event: Any) -> str:
             raw_position = display_lore_position(match.position)
             position = mobile_preview(raw_position, len(raw_position)) or "before_char"
             suffix = _secondary_filter_test_suffix(
-                entries_by_id.get(match.entry_id), reason, match.secondary_filter_reached,
+                match.source_entry, reason, match.secondary_filter_reached,
             )
             lines.append(f"  + {title}: {reason}{suffix} | position={position}")
         if len(result.matches) > 8:
@@ -514,46 +483,13 @@ def lore_test(runtime: Any, command: RPCommand, event: Any) -> str:
             raw_position = display_lore_position(match.position)
             position = mobile_preview(raw_position, len(raw_position)) or "before_char"
             suffix = _secondary_filter_test_suffix(
-                entries_by_id.get(match.entry_id), reason, match.secondary_filter_reached,
+                match.source_entry, reason, match.secondary_filter_reached,
             )
             lines.append(f"  - {title}: {reason}{suffix} | position={position}")
         if len(result.excluded) > 8:
             lines.append(f"  ... {len(result.excluded) - 8} more excluded")
     lines.append("debug: /rp lore debug")
     return "\n".join(lines)
-
-
-def _debug_stored_lore_keys(value: Any) -> tuple[list[str], bool]:
-    """一次受保护解码，返回调试预览键和无效嵌套状态。
-
-    JSON ``ValueError``（含超限整数）回退为空键，与 ``_safe_lore_keys`` 一致。
-    ``RecursionError`` 与嵌套容器保留匹配器的无效嵌套结果。
-    预览键最多展开两层遗留 JSON 字符串包装。
-    """
-    preview_limit = 2  # 与 _safe_lore_keys 的检查解码次数一致。
-    decodes = 0
-    current = value
-    preview = value
-    try:
-        while isinstance(current, str):
-            try:
-                current = json.loads(current)
-            except json.JSONDecodeError:
-                return [], False
-            decodes += 1
-            if decodes <= preview_limit:
-                preview = current
-    except RecursionError:
-        return [], True
-    except (TypeError, ValueError):
-        return [], False
-    nested = isinstance(current, (list, tuple)) and any(
-        isinstance(item, (list, tuple, dict)) for item in current
-    )
-    if nested or not isinstance(preview, list):
-        return [], nested
-    keys = [text for text in (str(item) for item in preview) if text.strip()]
-    return keys, False
 
 
 def _lore_debug_regex_rejection(

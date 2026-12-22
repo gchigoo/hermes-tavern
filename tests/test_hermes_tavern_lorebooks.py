@@ -1,10 +1,12 @@
 import json
 import sys
 from dataclasses import asdict
+from types import SimpleNamespace
 from unittest.mock import Mock
 
 import pytest
 
+from plugins.hermes_tavern.commands import RPCommand
 from plugins.hermes_tavern.db import TavernStore
 from plugins.hermes_tavern.importers import MAX_LOCAL_IMPORT_BYTES
 from plugins.hermes_tavern.importers.lorebooks import (
@@ -13,6 +15,7 @@ from plugins.hermes_tavern.importers.lorebooks import (
     import_lorebook_file,
 )
 from plugins.hermes_tavern.importers.cards import parse_character_card
+from plugins.hermes_tavern import runtime_lore
 from plugins.hermes_tavern.lorebook import (
     effective_lore_probability,
     match_lorebook_entries,
@@ -1690,7 +1693,10 @@ def test_lorebook_regex_recursion_error_is_excluded(key_position, monkeypatch):
     assert result.excluded[0].matched is False
     assert result.excluded[0].module is None
     assert result.excluded[0].reason == "regex error: controlled regex recursion failure"
-    assert "excluded Failing: regex error: controlled regex recursion failure" in result.debug
+    expected_debug = "excluded Failing: regex error: controlled regex recursion failure"
+    if key_position == "secondary":
+        expected_debug += " | selective-logic=any"
+    assert expected_debug in result.debug
 
     calls_before_literal = search_calls["count"]
     literal = match_lorebook_entries(
@@ -1762,7 +1768,10 @@ def test_lorebook_regex_incompatible_inline_flags_are_excluded(pattern, key_posi
     assert result.excluded[0].module is None
     assert reason.startswith(prefix)
     assert reason[len(prefix):]
-    assert f"excluded Incompatible: {reason}" in result.debug
+    expected_debug = f"excluded Incompatible: {reason}"
+    if key_position == "secondary":
+        expected_debug += " | selective-logic=any"
+    assert expected_debug in result.debug
 
     literal = match_lorebook_entries(
         [{
@@ -1887,7 +1896,10 @@ def test_lorebook_regex_malformed_key_order_is_excluded(key_position, malformed_
     assert excluded.module is None
     assert reason.startswith(prefix)
     assert reason[len(prefix):]
-    assert f"excluded Malformed: {reason}" in result.debug
+    expected_debug = f"excluded Malformed: {reason}"
+    if key_position == "secondary":
+        expected_debug += " | selective-logic=any"
+    assert expected_debug in result.debug
 
 
 @pytest.mark.parametrize(
@@ -2070,7 +2082,10 @@ def test_lorebook_matcher_regex_rejection_follows_activation_eligibility(
     assert not result.matches
     assert modules_from_lore_matches(result) == []
     assert [(item.entry_id, item.reason) for item in result.excluded] == [("gate", expected_reason)]
-    assert result.debug == (f"excluded Gate: {expected_reason}",)
+    suffix = ""
+    if result.excluded[0].secondary_filter_reached:
+        suffix = " | selective-logic=any"
+    assert result.debug == (f"excluded Gate: {expected_reason}{suffix}",)
     assert scanned == list(expected_scanned)
     assert searched == list(expected_searched)
     assert _LORE_BODY not in result.excluded[0].reason
@@ -2186,15 +2201,283 @@ def test_lorebook_invalid_secondary_nesting_for_literal_and_empty_primary(
     if matched:
         assert [(item.entry_id, item.reason) for item in result.matches] == [("nest", expected_reason)]
         assert result.excluded == ()
-        assert result.debug == (f"matched Nest: {expected_reason}",)
+        suffix = ""
+        if result.matches[0].secondary_filter_reached:
+            suffix = (
+                " | secondary-filter=off"
+                if raw_json == {"selective": False}
+                else " | selective-logic=any"
+            )
+        assert result.debug == (f"matched Nest: {expected_reason}{suffix}",)
         assert [module.content for module in modules_from_lore_matches(result)] == [content]
     else:
         assert result.matches == ()
         assert modules_from_lore_matches(result) == []
         assert [(item.entry_id, item.reason) for item in result.excluded] == [("nest", expected_reason)]
-        assert result.debug == (f"excluded Nest: {expected_reason}",)
+        suffix = ""
+        if result.excluded[0].secondary_filter_reached:
+            suffix = " | selective-logic=any"
+        assert result.debug == (f"excluded Nest: {expected_reason}{suffix}",)
     assert scanned == []
     assert searched == []
     assert "regex error" not in expected_reason
     assert _LORE_BODY not in expected_reason
     assert _LORE_BODY not in "\n".join(result.debug)
+
+
+
+def test_lorebook_match_debug_keeps_duplicate_ids_row_association():
+    entries = [
+        {
+            "id": "duplicate",
+            "title": "Selective off",
+            "content": "Off lore",
+            "keys_json": json.dumps(["moon"]),
+            "secondary_keys_json": json.dumps(["night"]),
+            "enabled": 1,
+            "probability": 1,
+            "priority": 2,
+            "raw_json": {"selective": False, "selectiveLogic": 3},
+        },
+        {
+            "id": "duplicate",
+            "title": "Selective all",
+            "content": "All lore",
+            "keys_json": json.dumps(["moon"]),
+            "secondary_keys_json": json.dumps(["night"]),
+            "enabled": 1,
+            "probability": 1,
+            "priority": 1,
+            "raw_json": {"selectiveLogic": 3},
+        },
+    ]
+
+    result = match_lorebook_entries(entries, "moon")
+
+    assert result.debug == (
+        "matched Selective off: key match: moon | secondary-filter=off",
+        "excluded Selective all: secondary key filter miss (all) | selective-logic=all",
+    )
+
+
+@pytest.mark.asyncio
+async def test_lore_runtime_test_keeps_duplicate_ids_row_association():
+    entries = [
+        {
+            "id": "duplicate",
+            "title": "Selective off",
+            "content": "Off lore",
+            "keys_json": json.dumps(["moon"]),
+            "secondary_keys_json": json.dumps(["night"]),
+            "enabled": 1,
+            "probability": 1,
+            "priority": 2,
+            "raw_json": {"selective": False, "selectiveLogic": 3},
+        },
+        {
+            "id": "duplicate",
+            "title": "Selective all",
+            "content": "All lore",
+            "keys_json": json.dumps(["moon"]),
+            "secondary_keys_json": json.dumps(["night"]),
+            "enabled": 1,
+            "probability": 1,
+            "priority": 1,
+            "raw_json": {"selectiveLogic": 3},
+        },
+    ]
+    event = SimpleNamespace(
+        source=SimpleNamespace(
+            platform="telegram", chat_id="chat", thread_id=None, user_id="user",
+        )
+    )
+
+    class Store:
+        def get_active_session(self, session_key):
+            assert session_key == "telegram:chat:chat:thread:main:user:user"
+            return {"lorebook_id": "book"}
+
+        def list_lorebook_entries(self, lorebook_id):
+            assert lorebook_id == "book"
+            return entries
+
+    result = runtime_lore.lore_test(
+        SimpleNamespace(store=Store()),
+        RPCommand("lore", ["test", "moon"], "/rp lore test moon"),
+        event,
+    )
+    lines = result.splitlines()
+    assert "  + Selective off: key match: moon | secondary-filter=off | position=before_char" in lines
+    assert "  - Selective all: secondary key filter miss (all) | selective-logic=all | position=before_char" in lines
+
+
+def test_lorebook_match_debug_appends_secondary_filter_state_after_filter():
+    """Debug lines gain the lore-test suffix only after secondary filtering."""
+    body = "SECRET_DEBUG_BODY"
+    filler = "budget " * 80
+    entries = [
+        {
+            "id": "hit",
+            "title": "Hit",
+            "content": "Hit lore",
+            "keys_json": json.dumps(["moon"]),
+            "secondary_keys_json": json.dumps(["night"]),
+            "enabled": 1,
+            "probability": 1,
+            "priority": 5,
+            "raw_json": {"selectiveLogic": 3},
+        },
+        {
+            "id": "miss",
+            "title": "Miss",
+            "content": body,
+            "keys_json": json.dumps(["moon"]),
+            "secondary_keys_json": json.dumps(["night"]),
+            "enabled": 1,
+            "probability": 1,
+            "priority": 4,
+            "raw_json": {"selectiveLogic": 1},
+        },
+        {
+            "id": "off",
+            "title": "Off",
+            "content": "Off lore",
+            "keys_json": json.dumps(["moon"]),
+            "secondary_keys_json": json.dumps(["night"]),
+            "enabled": 1,
+            "probability": 1,
+            "priority": 3,
+            "raw_json": {"selective": False, "selectiveLogic": 2},
+        },
+        {
+            "id": "chance",
+            "title": "Chance",
+            "content": "Chance lore",
+            "keys_json": json.dumps(["moon"]),
+            "secondary_keys_json": json.dumps(["night"]),
+            "enabled": 1,
+            "probability": 0.5,
+            "priority": 2,
+            "raw_json": {"selectiveLogic": 0},
+        },
+        {
+            "id": "budget",
+            "title": "Budget",
+            "content": filler,
+            "keys_json": json.dumps(["moon"]),
+            "secondary_keys_json": json.dumps(["night"]),
+            "enabled": 1,
+            "probability": 1,
+            "priority": 1,
+            "raw_json": {"selectiveLogic": 0},
+        },
+        {
+            "id": "disabled",
+            "title": "Disabled",
+            "content": body,
+            "keys_json": json.dumps(["moon"]),
+            "secondary_keys_json": json.dumps(["night"]),
+            "enabled": 0,
+            "probability": 1,
+            "raw_json": {"selectiveLogic": 3},
+        },
+        {
+            "id": "empty",
+            "title": "Empty",
+            "content": "   ",
+            "keys_json": json.dumps(["moon"]),
+            "secondary_keys_json": json.dumps(["night"]),
+            "enabled": 1,
+            "probability": 1,
+            "raw_json": {"selectiveLogic": 3},
+        },
+        {
+            "id": "zero",
+            "title": "Zero",
+            "content": body,
+            "keys_json": json.dumps(["moon"]),
+            "secondary_keys_json": json.dumps(["night"]),
+            "enabled": 1,
+            "probability": 0,
+            "raw_json": {"selectiveLogic": 3},
+        },
+        {
+            "id": "constant",
+            "title": "Constant",
+            "content": "Constant lore",
+            "keys_json": json.dumps(["moon"]),
+            "secondary_keys_json": json.dumps(["night"]),
+            "enabled": 1,
+            "constant": 1,
+            "probability": 1,
+            "priority": 6,
+            "raw_json": {"selective": False, "selectiveLogic": 3},
+        },
+        {
+            "id": "nokeys",
+            "title": "NoKeys",
+            "content": body,
+            "keys_json": json.dumps([]),
+            "secondary_keys_json": json.dumps(["night"]),
+            "enabled": 1,
+            "probability": 1,
+            "raw_json": {"selectiveLogic": 3},
+        },
+        {
+            "id": "primary",
+            "title": "Primary",
+            "content": body,
+            "keys_json": json.dumps(["tide"]),
+            "secondary_keys_json": json.dumps(["night"]),
+            "enabled": 1,
+            "probability": 1,
+            "raw_json": {"selectiveLogic": 3},
+        },
+        {
+            "id": "regex",
+            "title": "Regex",
+            "content": body,
+            "keys_json": json.dumps(["(a+)+" ]),
+            "secondary_keys_json": json.dumps(["night"]),
+            "enabled": 1,
+            "regex": 1,
+            "probability": 1,
+            "raw_json": {"selectiveLogic": 3},
+        },
+    ]
+
+    class _Miss:
+        def random(self):
+            return 1.0
+
+    result = match_lorebook_entries(
+        entries, "moon night", token_budget=8, rng=_Miss(),
+    )
+    debug = "\n".join(result.debug)
+
+    assert "matched Constant: constant" in result.debug
+    assert "matched Hit: key match: moon | selective-logic=all" in result.debug
+    assert "matched Off: key match: moon | secondary-filter=off" in result.debug
+    assert "excluded Miss: secondary key filter miss (not all) | selective-logic=not-all" in result.debug
+    assert "excluded Chance: probability miss (0.5) | selective-logic=any" in result.debug
+    assert "excluded Budget: token budget exceeded | selective-logic=any" in result.debug
+    assert "excluded Disabled: disabled" in result.debug
+    assert "excluded Empty: empty content" in result.debug
+    assert "excluded Zero: probability=0" in result.debug
+    assert "excluded NoKeys: no keys" in result.debug
+    assert "excluded Primary: no primary key match" in result.debug
+    assert "excluded Regex: regex rejected: nested quantifier" in result.debug
+    for line in result.debug:
+        if line.split(":", 1)[0] in {
+            "excluded Disabled",
+            "excluded Empty",
+            "excluded Zero",
+            "matched Constant",
+            "excluded NoKeys",
+            "excluded Primary",
+            "excluded Regex",
+        }:
+            assert "selective-logic" not in line
+            assert "secondary-filter" not in line
+    assert body not in debug
+    assert filler.strip() not in debug

@@ -29,6 +29,7 @@ class LoreMatch:
     module: PromptModule | None = None
     position: str = "before_char"
     secondary_filter_reached: bool = False
+    source_entry: dict[str, Any] | None = None
 
 
 @dataclass(frozen=True)
@@ -99,14 +100,20 @@ def match_lorebook_entries(
             enabled = bool(row.get("enabled", True))
         position = display_lore_position(row.get("position"))
         if not enabled:
-            excluded.append(LoreMatch(entry_id, title, False, "disabled", position=position))
+            excluded.append(
+                LoreMatch(entry_id, title, False, "disabled", position=position, source_entry=row)
+            )
             continue
         if not content.strip():
-            excluded.append(LoreMatch(entry_id, title, False, "empty content", position=position))
+            excluded.append(
+                LoreMatch(entry_id, title, False, "empty content", position=position, source_entry=row)
+            )
             continue
         probability = effective_lore_probability(row)
         if probability <= 0:
-            excluded.append(LoreMatch(entry_id, title, False, "probability=0", position=position))
+            excluded.append(
+                LoreMatch(entry_id, title, False, "probability=0", position=position, source_entry=row)
+            )
             continue
         matched, reason, secondary_filter_reached = _entry_matches(row, haystack, haystack_lower)
         if not matched:
@@ -118,6 +125,7 @@ def match_lorebook_entries(
                     reason,
                     position=position,
                     secondary_filter_reached=secondary_filter_reached,
+                    source_entry=row,
                 )
             )
             continue
@@ -130,6 +138,7 @@ def match_lorebook_entries(
                     f"probability miss ({probability:g})",
                     position=position,
                     secondary_filter_reached=secondary_filter_reached,
+                    source_entry=row,
                 )
             )
             continue
@@ -160,6 +169,7 @@ def match_lorebook_entries(
                     "token budget exceeded",
                     position=position,
                     secondary_filter_reached=secondary_filter_reached,
+                    source_entry=row,
                 )
             )
             continue
@@ -180,18 +190,100 @@ def match_lorebook_entries(
                     enabled=True,
                 ),
                 secondary_filter_reached=secondary_filter_reached,
+                source_entry=row,
             )
         )
 
     debug = tuple(
-        [f"matched {m.title}: {m.reason}" for m in matches]
-        + [f"excluded {m.title}: {m.reason}" for m in excluded]
+        [_lore_match_debug_line("matched", match, match.source_entry) for match in matches]
+        + [_lore_match_debug_line("excluded", match, match.source_entry) for match in excluded]
     )
     return LoreMatchResult(tuple(matches), tuple(excluded), used_tokens, debug)
 
 
 def modules_from_lore_matches(result: LoreMatchResult) -> list[PromptModule]:
     return [match.module for match in result.matches if match.module is not None]
+
+
+_SELECTIVE_LOGIC_LABELS = {
+    0: "any",
+    1: "not-all",
+    2: "not-any",
+    3: "all",
+}
+
+
+def selective_logic_label(raw: Any) -> str:
+    return _SELECTIVE_LOGIC_LABELS[selective_logic(raw)]
+
+
+def debug_stored_lore_keys(value: Any) -> tuple[list[str], bool]:
+    """Decode stored keys for diagnostics without compiling or matching them.
+
+    JSON ``ValueError`` falls back to empty keys. ``RecursionError`` and nested
+    containers keep the matcher's invalid-nesting result. Preview keys expand at
+    most two legacy JSON string wrappers.
+    """
+    preview_limit = 2
+    decodes = 0
+    current = value
+    preview = value
+    try:
+        while isinstance(current, str):
+            try:
+                current = json.loads(current)
+            except json.JSONDecodeError:
+                return [], False
+            decodes += 1
+            if decodes <= preview_limit:
+                preview = current
+    except RecursionError:
+        return [], True
+    except (TypeError, ValueError):
+        return [], False
+    nested = isinstance(current, (list, tuple)) and any(
+        isinstance(item, (list, tuple, dict)) for item in current
+    )
+    if nested or not isinstance(preview, list):
+        return [], nested
+    keys = [text for text in (str(item) for item in preview) if text.strip()]
+    return keys, False
+
+
+def secondary_filter_debug_suffix(
+    entry: Any, reason: str, secondary_filter_reached: bool,
+) -> str:
+    """Return the lore-test secondary-filter suffix for one match reason."""
+    if not secondary_filter_reached:
+        return ""
+    if reason != "invalid key nesting" and not reason.startswith((
+        "key match:",
+        "secondary key filter miss",
+        "regex rejected:",
+        "regex error:",
+        "probability miss (",
+        "token budget exceeded",
+    )):
+        return ""
+    if not isinstance(entry, dict):
+        return ""
+    secondary, secondary_nesting_invalid = debug_stored_lore_keys(
+        entry.get("secondary_keys_json")
+    )
+    if not secondary and not secondary_nesting_invalid:
+        return ""
+    if stored_flag_is_false(entry.get("raw_json"), "selective"):
+        return " | secondary-filter=off"
+    return f" | selective-logic={selective_logic_label(entry.get('raw_json'))}"
+
+
+def _lore_match_debug_line(
+    prefix: str, match: LoreMatch, entry: dict[str, Any] | None,
+) -> str:
+    suffix = secondary_filter_debug_suffix(
+        entry, match.reason, match.secondary_filter_reached,
+    )
+    return f"{prefix} {match.title}: {match.reason}{suffix}"
 
 
 def stored_flag_is_false(raw: Any, flag: str) -> bool:
