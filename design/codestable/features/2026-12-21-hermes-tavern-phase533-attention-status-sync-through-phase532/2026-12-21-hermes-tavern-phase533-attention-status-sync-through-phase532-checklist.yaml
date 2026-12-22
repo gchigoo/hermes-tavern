@@ -1,0 +1,77 @@
+doc_type: feature-checklist
+feature: 2026-12-21-hermes-tavern-phase533-attention-status-sync-through-phase532
+requirement: docs
+created: 2026-12-21
+status: pending
+workflow_status: pending
+acceptance_state: pending_parent_verification
+implementation_ready: true
+parent_verification_required: true
+parent_verification_completed: false
+worker_commit_or_push_performed: false
+parent_commit_or_push_performed: false
+acceptance_artifact: null
+acceptance_md_present: false
+tags:
+- codestable
+- docs
+- static-test
+- status-sync
+- company-boost
+audit_state: recorded
+immutable_design_sha256: 962ed0d8d611d469e3d7acb3234924cb52e18eb27c91affd3152c8d8099053f9
+planning_validation: Directory validator 2/2 and checklist YAML-only validator 1/1 passed. Before functional edits, git status showed only the two untracked Phase 533 design/checklist paths on HEAD 1a9992fdd5e3580afde1ffe2d29395ef9c08386c with a clean index. Design SHA-256 962ed0d8d611d469e3d7acb3234924cb52e18eb27c91affd3152c8d8099053f9.
+executor_validation: Rotated only attention.md line 47 from All phases 1-532 accepted to All phases 1-533 accepted and appended Phase 533 attention status sync through Phase 532. Status test now has PHASE_533_STATUS_LABEL, prefix 1-533, stale 1-532 and previous-stale 1-531 hyphen/en-dash markers, len(REQUIRED_PHASE_LABELS) == 366, range(168, 534), split stale guard range(168, 533), and Phase 534 absence. Design-docs test uses ACCEPTED_PHASE_533_STATUS and Phase 534 absence. Canonical design/plan paths unchanged.
+independent_review: null
+controller_verification: null
+verification_commands:
+- python -m pytest tests/test_hermes_tavern_design_docs.py tests/test_hermes_tavern_codestable_status.py -q -o 'addopts=' -p no:cacheprovider
+- python -m pytest tests/test_hermes_tavern_*.py -q -o 'addopts=' -p no:cacheprovider
+- python -m pytest -q -o 'addopts=' -p no:cacheprovider
+- git diff --check
+- git status --short --untracked-files=all
+raw_verification:
+  interpreter: /Library/Frameworks/Python.framework/Versions/3.11/bin/python3
+  note: Default python at /Users/steven/.hermes/staging/protected-v1.0.1/app-full-venv/bin/python has neither pytest nor PyYAML. Commands were run with the project Python 3.11 interpreter and equivalent pytest arguments.
+  focused: python -m pytest tests/test_hermes_tavern_design_docs.py tests/test_hermes_tavern_codestable_status.py -q -o addopts= -p no:cacheprovider -> 23 passed, exit 0.
+  tavern_glob: python -m pytest tests/test_hermes_tavern_*.py -q -o addopts= -p no:cacheprovider -> 2500 passed, exit 0.
+  full: python -m pytest -q -o addopts= -p no:cacheprovider -> 2500 passed, exit 0.
+  git_diff_check: git diff --check exit 0
+steps:
+- id: materialize-phase533-plan
+  title: Materialize the approved Phase 533 bounded plan
+  action: Create the approved design and pending checklist, validate them, record the immutable design hash, and prove they are the only dirty paths before functional edits.
+  exit_signal: Exactly the design and checklist are untracked, YAML validation passes, and attention and tests remain byte-identical to HEAD.
+  status: pending
+  evidence: YAML validators passed; only the two planning paths were dirty before functional edits; design hash recorded.
+- id: synchronize-phase533-status
+  title: Synchronize accepted history through Phase 533
+  action: Update only the allowed attention status line and two focused tests to the canonical Phase 533 baseline while preserving all history through Phase 532 and excluding Phase 534.
+  exit_signal: Gates prove 366 ordered unique labels, canonical range rotation to range(168, 534), split stale-range rejection of range(168, 533), exact final suffix, canonical authority, and Phase 534 absence.
+  status: pending
+  evidence: 'Attention line and both focused tests rotated. Focused pytest: 23 passed.'
+- id: record-raw-verification
+  title: Record raw verification without promoting lifecycle state
+  action: Run focused, Tavern-glob, and full pytest plus diff and status checks, and record the raw results without creating an acceptance artifact or marking parent verification complete.
+  exit_signal: Raw command output is recorded and the checklist remains non-final and pending parent verification.
+  status: pending
+  evidence: Raw focused/Tavern-glob/full pytest results recorded as 23, 2500, and 2500 passed. Lifecycle remains pending_parent_verification.
+checks:
+- id: phase533-status-line
+  title: Phase 533 status baseline
+  item: The attention current-status line records phases 1-533 accepted exactly once and appends the exact Phase 533 label while excluding Phase 534.
+  source: tests/test_hermes_tavern_codestable_status.py
+  status: pending
+  evidence: Focused status tests passed, including the Phase 533 suffix and Phase 534 absence.
+- id: canonical-plan-authority
+  title: Canonical implementation plan authority remains unchanged
+  item: Current authority documents retain the canonical design and implementation-plan paths with no mirror or second authority.
+  source: tests/test_hermes_tavern_design_docs.py
+  status: pending
+  evidence: test_design_docs_use_the_canonical_implementation_plan_path passed.
+- id: bounded-scope
+  title: Exact scope remains bounded
+  item: Only attention, the two focused tests, and this feature's design/checklist may differ from HEAD; the index, state.json, runtime surfaces, and later-phase artifacts remain untouched.
+  source: git status and tracked diff
+  status: pending
+  evidence: Dirty paths are attention.md, the two focused tests, and the Phase 533 design/checklist only.
