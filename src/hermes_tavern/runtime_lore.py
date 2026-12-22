@@ -48,6 +48,8 @@ def _secondary_filter_test_suffix(
         "secondary key filter miss",
         "regex rejected:",
         "regex error:",
+        "probability miss (",
+        "token budget exceeded",
     )):
         return ""
     if not isinstance(entry, dict):

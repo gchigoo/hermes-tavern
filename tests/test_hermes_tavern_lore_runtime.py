@@ -1479,12 +1479,22 @@ async def test_lore_test_omits_secondary_filter_state_before_filter_evaluation(t
             secondary_keys=("night", "sky"), raw={"selectiveLogic": 1},
         ),
         ImportedLorebookEntry(
+            id="chance", title="Chance", content="Hit", keys=("moon",),
+            secondary_keys=("night",), priority=1, probability=0.5,
+            raw={"selectiveLogic": 3},
+        ),
+        ImportedLorebookEntry(
             id="off", title="Filter Off", content="Content", keys=("moon",),
             secondary_keys=("night",), raw={"selective": False, "selectiveLogic": 3},
         ),
         ImportedLorebookEntry(
             id="budget", title="Budget", content=filler, keys=("moon",),
             secondary_keys=("night",), priority=-1, raw={"selectiveLogic": 3},
+        ),
+        ImportedLorebookEntry(
+            id="budget-off", title="Budget Off", content=filler, keys=("moon",),
+            secondary_keys=("night",), priority=-2,
+            raw={"selective": False, "selectiveLogic": 3},
         ),
     )
     lorebook_id = store.save_lorebook(
@@ -1509,9 +1519,11 @@ async def test_lore_test_omits_secondary_filter_state_before_filter_evaluation(t
     partial = await runtime.handle_command(
         RPCommand("lore", ["test", "moon", "night", "sky"], "/rp lore test moon night sky"), event,
     )
+    monkeypatch.setattr(random.Random, "random", always_miss)
     overflow = await runtime.handle_command(
         RPCommand("lore", ["test", "moon", "night", "sky"], "/rp lore test moon night sky"), event,
     )
+    monkeypatch.undo()
 
     early = probability.splitlines()
     assert "  - Disabled: disabled | position=before_char" in early
@@ -1536,8 +1548,15 @@ async def test_lore_test_omits_secondary_filter_state_before_filter_evaluation(t
     assert "  + Filter Off: key match: moon | secondary-filter=off | position=before_char" in partial_lines
 
     overflow_lines = overflow.splitlines()
-    assert "  - Budget: token budget exceeded | position=before_char" in overflow_lines
-    assert "selective-logic" not in next(line for line in overflow_lines if "Budget:" in line)
+    assert (
+        "  - Chance: probability miss (0.5) | selective-logic=all | position=before_char"
+        in overflow_lines
+    )
+    assert "  - Budget: token budget exceeded | selective-logic=all | position=before_char" in overflow_lines
+    assert (
+        "  - Budget Off: token budget exceeded | secondary-filter=off | position=before_char"
+        in overflow_lines
+    )
 
 
 @pytest.mark.asyncio
