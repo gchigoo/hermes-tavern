@@ -38,7 +38,18 @@ def _selective_logic_label(raw: Any) -> str:
     return _SELECTIVE_LOGIC_LABELS[selective_logic(raw)]
 
 
-def _secondary_filter_test_suffix(entry: Any) -> str:
+def _secondary_filter_test_suffix(
+    entry: Any, reason: str, secondary_filter_reached: bool,
+) -> str:
+    if not secondary_filter_reached:
+        return ""
+    if reason != "invalid key nesting" and not reason.startswith((
+        "key match:",
+        "secondary key filter miss",
+        "regex rejected:",
+        "regex error:",
+    )):
+        return ""
     if not isinstance(entry, dict):
         return ""
     secondary, secondary_nesting_invalid = _debug_stored_lore_keys(
@@ -484,7 +495,9 @@ def lore_test(runtime: Any, command: RPCommand, event: Any) -> str:
             reason = mobile_preview(raw_reason, len(raw_reason))
             raw_position = display_lore_position(match.position)
             position = mobile_preview(raw_position, len(raw_position)) or "before_char"
-            suffix = _secondary_filter_test_suffix(entries_by_id.get(match.entry_id))
+            suffix = _secondary_filter_test_suffix(
+                entries_by_id.get(match.entry_id), reason, match.secondary_filter_reached,
+            )
             lines.append(f"  + {title}: {reason}{suffix} | position={position}")
         if len(result.matches) > 8:
             lines.append(f"  ... {len(result.matches) - 8} more matched")
@@ -498,7 +511,9 @@ def lore_test(runtime: Any, command: RPCommand, event: Any) -> str:
             reason = mobile_preview(raw_reason, len(raw_reason))
             raw_position = display_lore_position(match.position)
             position = mobile_preview(raw_position, len(raw_position)) or "before_char"
-            suffix = _secondary_filter_test_suffix(entries_by_id.get(match.entry_id))
+            suffix = _secondary_filter_test_suffix(
+                entries_by_id.get(match.entry_id), reason, match.secondary_filter_reached,
+            )
             lines.append(f"  - {title}: {reason}{suffix} | position={position}")
         if len(result.excluded) > 8:
             lines.append(f"  ... {len(result.excluded) - 8} more excluded")

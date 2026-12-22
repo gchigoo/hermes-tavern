@@ -1448,6 +1448,157 @@ async def test_lore_runtime_honors_persisted_selective_logic(tmp_path):
 
 
 @pytest.mark.asyncio
+async def test_lore_test_omits_secondary_filter_state_before_filter_evaluation(tmp_path, monkeypatch):
+    store = TavernStore(tmp_path / "tavern.sqlite3")
+    session_key = "telegram:chat:chat-1:thread:main:user:user-1"
+    store.start_session(session_key)
+    filler = "x" * 4800
+    entries = (
+        ImportedLorebookEntry(
+            id="disabled", title="Disabled", content="Content", keys=("moon",),
+            secondary_keys=("night",), enabled=False, raw={"selectiveLogic": 1},
+        ),
+        ImportedLorebookEntry(
+            id="empty", title="Empty", content="   ", keys=("moon",),
+            secondary_keys=("night",), raw={"selectiveLogic": 2},
+        ),
+        ImportedLorebookEntry(
+            id="zero", title="Zero", content="Content", keys=("moon",),
+            secondary_keys=("night",), probability=0.0, raw={"selectiveLogic": 3},
+        ),
+        ImportedLorebookEntry(
+            id="constant", title="Constant", content="Content", keys=("moon",),
+            secondary_keys=("night",), constant=True, raw={"selective": False, "selectiveLogic": 3},
+        ),
+        ImportedLorebookEntry(
+            id="miss", title="Primary Miss", content="Content", keys=("tide",),
+            secondary_keys=("night",), raw={"selectiveLogic": 3},
+        ),
+        ImportedLorebookEntry(
+            id="partial", title="Partial", content="Content", keys=("moon",),
+            secondary_keys=("night", "sky"), raw={"selectiveLogic": 1},
+        ),
+        ImportedLorebookEntry(
+            id="off", title="Filter Off", content="Content", keys=("moon",),
+            secondary_keys=("night",), raw={"selective": False, "selectiveLogic": 3},
+        ),
+        ImportedLorebookEntry(
+            id="budget", title="Budget", content=filler, keys=("moon",),
+            secondary_keys=("night",), priority=-1, raw={"selectiveLogic": 3},
+        ),
+    )
+    lorebook_id = store.save_lorebook(
+        ImportedLorebook(name="Atlas", source="test", raw={"name": "Atlas"}, entries=entries, id="atlas")
+    )
+    store.set_session_lorebook(session_key, lorebook_id)
+    runtime = TavernRuntime(store)
+    event = Event()
+
+    def always_miss(_self):
+        return 1.0
+
+    monkeypatch.setattr(random.Random, "random", always_miss)
+    probability = await runtime.handle_command(
+        RPCommand("lore", ["test", "moon"], "/rp lore test moon"), event,
+    )
+    monkeypatch.undo()
+
+    excluded = await runtime.handle_command(
+        RPCommand("lore", ["test", "moon"], "/rp lore test moon"), event,
+    )
+    partial = await runtime.handle_command(
+        RPCommand("lore", ["test", "moon", "night", "sky"], "/rp lore test moon night sky"), event,
+    )
+    overflow = await runtime.handle_command(
+        RPCommand("lore", ["test", "moon", "night", "sky"], "/rp lore test moon night sky"), event,
+    )
+
+    early = probability.splitlines()
+    assert "  - Disabled: disabled | position=before_char" in early
+    assert "  - Empty: empty content | position=before_char" in early
+    assert "  - Zero: probability=0 | position=before_char" in early
+    for title in ("Disabled", "Empty", "Zero"):
+        line = next(item for item in early if f"{title}:" in item)
+        assert "selective-logic" not in line
+        assert "secondary-filter" not in line
+
+    excluded_lines = excluded.splitlines()
+    assert "  + Constant: constant | position=before_char" in excluded_lines
+    assert "secondary-filter=off" not in next(line for line in excluded_lines if "Constant:" in line)
+    assert "  - Primary Miss: no primary key match | position=before_char" in excluded_lines
+    assert "selective-logic=all" not in next(line for line in excluded_lines if "Primary Miss:" in line)
+
+    partial_lines = partial.splitlines()
+    assert (
+        "  - Partial: secondary key filter miss (not all) | selective-logic=not-all | position=before_char"
+        in partial_lines
+    )
+    assert "  + Filter Off: key match: moon | secondary-filter=off | position=before_char" in partial_lines
+
+    overflow_lines = overflow.splitlines()
+    assert "  - Budget: token budget exceeded | position=before_char" in overflow_lines
+    assert "selective-logic" not in next(line for line in overflow_lines if "Budget:" in line)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("keys_json", "regex", "expected_prefix"),
+    [
+        pytest.param(json.dumps([["moon"]]), False, "invalid key nesting", id="primary-invalid-nesting"),
+        pytest.param(json.dumps(["(a+)+"]), True, "regex rejected:", id="primary-regex-rejected"),
+        pytest.param(json.dumps(["[z-\\n]"]), True, "regex error:", id="primary-regex-error"),
+    ],
+)
+async def test_lore_test_omits_secondary_state_for_primary_failures(
+    tmp_path, keys_json, regex, expected_prefix,
+):
+    store = TavernStore(tmp_path / "tavern.sqlite3")
+    session_key = "telegram:chat:chat-1:thread:main:user:user-1"
+    store.start_session(session_key)
+    lorebook_id = "atlas-primary-failure-0123456789"
+    store.save_lorebook(
+        ImportedLorebook(
+            name="Atlas",
+            source="test",
+            raw={"name": "Atlas"},
+            entries=(
+                ImportedLorebookEntry(
+                    id="primary-failure",
+                    title="Primary Failure",
+                    content="Content",
+                    keys=("moon",),
+                    secondary_keys=("night",),
+                    regex=regex,
+                    raw={"selectiveLogic": 3},
+                ),
+            ),
+            id=lorebook_id,
+        )
+    )
+    with store.connect() as conn:
+        conn.execute(
+            "UPDATE lorebook_entries SET keys_json = ? WHERE lorebook_id = ?",
+            (keys_json, lorebook_id),
+        )
+    store.set_session_lorebook(session_key, lorebook_id)
+    stored = store.list_lorebook_entries(lorebook_id)
+    direct_result = match_lorebook_entries(stored, "moon")
+    assert len(direct_result.excluded) == 1
+    reason = " ".join(direct_result.excluded[0].reason.split())
+    assert reason.startswith(expected_prefix)
+    assert not direct_result.excluded[0].secondary_filter_reached
+
+    tested = await TavernRuntime(store).handle_command(
+        RPCommand("lore", ["test", "moon"], "/rp lore test moon"), Event(),
+    )
+
+    failure_line = next(line for line in tested.splitlines() if "Primary Failure:" in line)
+    assert failure_line == f"  - Primary Failure: {reason} | position=before_char"
+    assert "selective-logic=" not in failure_line
+    assert "secondary-filter=" not in failure_line
+
+
+@pytest.mark.asyncio
 async def test_lore_test_keeps_plain_line_without_usable_secondary_keys(tmp_path):
     store = TavernStore(tmp_path / "tavern.sqlite3")
     session_key = "telegram:chat:chat-1:thread:main:user:user-1"

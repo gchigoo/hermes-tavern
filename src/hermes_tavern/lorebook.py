@@ -28,6 +28,7 @@ class LoreMatch:
     reason: str
     module: PromptModule | None = None
     position: str = "before_char"
+    secondary_filter_reached: bool = False
 
 
 @dataclass(frozen=True)
@@ -86,7 +87,7 @@ def match_lorebook_entries(
     rng = rng or random.Random(0)
     haystack = f"{history_text}\n{text}".strip()
     haystack_lower = haystack.lower()
-    candidates: list[tuple[dict[str, Any], str]] = []
+    candidates: list[tuple[dict[str, Any], str, bool]] = []
     excluded: list[LoreMatch] = []
 
     for row in entries:
@@ -107,14 +108,32 @@ def match_lorebook_entries(
         if probability <= 0:
             excluded.append(LoreMatch(entry_id, title, False, "probability=0", position=position))
             continue
-        matched, reason = _entry_matches(row, haystack, haystack_lower)
+        matched, reason, secondary_filter_reached = _entry_matches(row, haystack, haystack_lower)
         if not matched:
-            excluded.append(LoreMatch(entry_id, title, False, reason, position=position))
+            excluded.append(
+                LoreMatch(
+                    entry_id,
+                    title,
+                    False,
+                    reason,
+                    position=position,
+                    secondary_filter_reached=secondary_filter_reached,
+                )
+            )
             continue
         if probability < 1 and rng.random() > probability:
-            excluded.append(LoreMatch(entry_id, title, False, f"probability miss ({probability:g})", position=position))
+            excluded.append(
+                LoreMatch(
+                    entry_id,
+                    title,
+                    False,
+                    f"probability miss ({probability:g})",
+                    position=position,
+                    secondary_filter_reached=secondary_filter_reached,
+                )
+            )
             continue
-        candidates.append((row, reason))
+        candidates.append((row, reason, secondary_filter_reached))
 
     candidates.sort(
         key=lambda item: (
@@ -126,14 +145,23 @@ def match_lorebook_entries(
 
     matches: list[LoreMatch] = []
     used_tokens = 0
-    for row, reason in candidates:
+    for row, reason, secondary_filter_reached in candidates:
         entry_id = str(row.get("id") or "")
         title = str(row.get("title") or entry_id or "untitled")
         content = str(row.get("content") or "")
         cost = estimate_tokens(content)
         position = display_lore_position(row.get("position"))
         if used_tokens + cost > token_budget:
-            excluded.append(LoreMatch(entry_id, title, False, "token budget exceeded", position=position))
+            excluded.append(
+                LoreMatch(
+                    entry_id,
+                    title,
+                    False,
+                    "token budget exceeded",
+                    position=position,
+                    secondary_filter_reached=secondary_filter_reached,
+                )
+            )
             continue
         used_tokens += cost
         matches.append(
@@ -151,6 +179,7 @@ def match_lorebook_entries(
                     insertion_order=_int(row.get("insertion_order"), 0),
                     enabled=True,
                 ),
+                secondary_filter_reached=secondary_filter_reached,
             )
         )
 
@@ -174,27 +203,33 @@ def stored_flag_is_false(raw: Any, flag: str) -> bool:
     return isinstance(raw, dict) and raw.get(flag) is False
 
 
-def _entry_matches(row: dict[str, Any], haystack: str, haystack_lower: str) -> tuple[bool, str]:
+def _entry_matches(
+    row: dict[str, Any], haystack: str, haystack_lower: str,
+) -> tuple[bool, str, bool]:
     if _legacy_or(row, "constant", "always_active"):
-        return True, "constant"
+        return True, "constant", False
     try:
         keys = _keys(row.get("keys_json") or row.get("keys"))
     except (_InvalidKeyNesting, RecursionError):
-        return False, "invalid key nesting"
+        return False, "invalid key nesting", False
+    secondary_filter_reached = False
     try:
         secondary = _keys(row.get("secondary_keys_json") or row.get("secondary_keys"))
     except (_InvalidKeyNesting, RecursionError):
         if not stored_flag_is_false(row.get("raw_json"), "selective"):
-            return False, "invalid key nesting"
+            return False, "invalid key nesting", True
         secondary = ()
+        secondary_filter_reached = True
     if not keys:
-        return False, "no keys"
+        return False, "no keys", False
     regex = _legacy_or(row, "regex", "use_regex")
     primary_matched, primary_detail = _any_key_matches(keys, haystack, haystack_lower, regex)
     if not primary_matched:
         if primary_detail:
-            return False, primary_detail
-        return False, "no primary key match"
+            return False, primary_detail, False
+        return False, "no primary key match", False
+    if secondary:
+        secondary_filter_reached = True
     if secondary and not stored_flag_is_false(row.get("raw_json"), "selective"):
         logic = _selective_logic(row.get("raw_json"))
         secondary_matched, secondary_detail = _secondary_keys_match(
@@ -202,9 +237,9 @@ def _entry_matches(row: dict[str, Any], haystack: str, haystack_lower: str) -> t
         )
         if not secondary_matched:
             if secondary_detail:
-                return False, secondary_detail
-            return False, _secondary_filter_miss_reason(logic)
-    return True, f"key match: {primary_detail}"
+                return False, secondary_detail, True
+            return False, _secondary_filter_miss_reason(logic), True
+    return True, f"key match: {primary_detail}", secondary_filter_reached
 
 
 def _legacy_or(row: dict[str, Any], *fields: str) -> bool:
