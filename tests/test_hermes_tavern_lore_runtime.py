@@ -2701,6 +2701,146 @@ async def test_lore_runtime_fallback_round_trips_selective_logic(tmp_path, monke
 
 
 @pytest.mark.asyncio
+async def test_lore_runtime_fallback_reimport_locks_selective_logic_diagnostics(tmp_path, monkeypatch):
+    monkeypatch.setenv("HERMES_HOME", str(tmp_path / "hermes_home"))
+    session_key = "telegram:chat:chat-1:thread:main:user:user-1"
+    store = TavernStore(tmp_path / "fallback-logic.sqlite3")
+    store.start_session(session_key)
+    cases = [
+        ("Logic any", {"selectiveLogic": 0}),
+        ("Logic not all", {"selectiveLogic": 1}),
+        ("Logic not any", {"selectiveLogic": 2}),
+        ("Logic all", {"selectiveLogic": 3}),
+        ("Logic off", {"selective": False, "selectiveLogic": 2}),
+        ("Logic bool", {"selectiveLogic": True}),
+    ]
+    lorebook_id = store.save_lorebook(ImportedLorebook(
+        name="Fallback Selective Logic",
+        source="test",
+        raw=["legacy"],
+        entries=tuple(
+            ImportedLorebookEntry(
+                id=str(index), title=title, content=f"{title} lore.",
+                keys=("moon",), secondary_keys=("night", "sky"), raw=raw,
+            )
+            for index, (title, raw) in enumerate(cases)
+        ),
+    ))
+    session_id = store.get_active_session(session_key)["id"]
+    store.append_message(session_id, "user", "moon night sky")
+    lorebook_before = deepcopy(store.get_lorebook(lorebook_id))
+    entries_before = deepcopy(store.list_lorebook_entries(lorebook_id))
+    messages_before = deepcopy(store.get_messages_page(session_id, 200, 0))
+    assert all(row["enabled"] == 1 for row in entries_before)
+
+    exported = await TavernRuntime(store).handle_command(
+        RPCommand("lore", ["export", lorebook_id], f"/rp lore export {lorebook_id}"), Event(),
+    )
+    export_path = _extract_export_path(exported)
+    payload = json.loads(export_path.read_text(encoding="utf-8"))
+    assert payload["name"] == "Fallback Selective Logic"
+    assert isinstance(payload["entries"], list)
+    by_title = {entry["title"]: entry for entry in payload["entries"]}
+    assert [by_title[title].get("selectiveLogic") for title, _raw in cases] == [0, 1, 2, 3, None, 0]
+    assert "selectiveLogic" not in by_title["Logic off"]
+    assert by_title["Logic off"]["selective"] is False
+    assert all(entry["enabled"] is True for entry in payload["entries"])
+
+    assert deepcopy(store.get_lorebook(lorebook_id)) == lorebook_before
+    assert deepcopy(store.list_lorebook_entries(lorebook_id)) == entries_before
+    assert deepcopy(store.get_messages_page(session_id, 200, 0)) == messages_before
+
+    fresh = TavernStore(tmp_path / "reimport-logic.sqlite3")
+    fresh.start_session(session_key)
+    runtime = TavernRuntime(fresh)
+    event = Event()
+    imported = await runtime.handle_command(
+        RPCommand("lore", ["import", str(export_path)], "/rp lore import"), event,
+    )
+    bound = await runtime.handle_command(
+        RPCommand("lore", ["use", "Fallback Selective Logic"], "/rp lore use Fallback Selective Logic"), event,
+    )
+    assert "Imported ST lorebook: Fallback Selective Logic" in imported
+    assert "lorebook bound" in bound
+
+    fresh = TavernStore(tmp_path / "reimport-logic.sqlite3")
+    runtime = TavernRuntime(fresh)
+    reimported = fresh.list_lorebook_entries(fresh.get_lorebook("Fallback Selective Logic")["id"])
+    assert len(reimported) == 6
+    assert all(row["enabled"] == 1 for row in reimported)
+
+    probes = {
+        ("moon",): [
+            ("Logic any", "- Logic any: secondary key filter miss | selective-logic=any | position=before_char"),
+            ("Logic not all", "+ Logic not all: key match: moon | selective-logic=not-all | position=before_char"),
+            ("Logic not any", "+ Logic not any: key match: moon | selective-logic=not-any | position=before_char"),
+            ("Logic all", "- Logic all: secondary key filter miss (all) | selective-logic=all | position=before_char"),
+            ("Logic off", "+ Logic off: key match: moon | secondary-filter=off | position=before_char"),
+            ("Logic bool", "- Logic bool: secondary key filter miss | selective-logic=any | position=before_char"),
+        ],
+        ("moon", "night"): [
+            ("Logic any", "+ Logic any: key match: moon | selective-logic=any | position=before_char"),
+            ("Logic not all", "+ Logic not all: key match: moon | selective-logic=not-all | position=before_char"),
+            ("Logic not any", "- Logic not any: secondary key filter miss (not any) | selective-logic=not-any | position=before_char"),
+            ("Logic all", "- Logic all: secondary key filter miss (all) | selective-logic=all | position=before_char"),
+            ("Logic off", "+ Logic off: key match: moon | secondary-filter=off | position=before_char"),
+            ("Logic bool", "+ Logic bool: key match: moon | selective-logic=any | position=before_char"),
+        ],
+        ("moon", "night", "sky"): [
+            ("Logic any", "+ Logic any: key match: moon | selective-logic=any | position=before_char"),
+            ("Logic not all", "- Logic not all: secondary key filter miss (not all) | selective-logic=not-all | position=before_char"),
+            ("Logic not any", "- Logic not any: secondary key filter miss (not any) | selective-logic=not-any | position=before_char"),
+            ("Logic all", "+ Logic all: key match: moon | selective-logic=all | position=before_char"),
+            ("Logic off", "+ Logic off: key match: moon | secondary-filter=off | position=before_char"),
+            ("Logic bool", "+ Logic bool: key match: moon | selective-logic=any | position=before_char"),
+        ],
+    }
+    for words, expected in probes.items():
+        result = await runtime.handle_command(
+            RPCommand("lore", ["test", *words], "/rp lore test " + " ".join(words)), event,
+        )
+        lines = result.splitlines()
+        actual = sorted(
+            (line[4:].split(":", 1)[0], line.strip())
+            for line in lines
+            if line.startswith("  + ") or line.startswith("  - ")
+        )
+        assert actual == sorted((title, line) for title, line in expected)
+        assert len(actual) == 6
+        assert len({title for title, _line in actual}) == 6
+
+    inspected = await runtime.handle_command(
+        RPCommand("lore", ["inspect", "Fallback Selective Logic", "20"], "/rp lore inspect Fallback Selective Logic 20"), event,
+    )
+    debugged = await runtime.handle_command(
+        RPCommand("lore", ["debug"], "/rp lore debug"), event,
+    )
+    for label, logic in (
+        ("Logic any", "any"),
+        ("Logic not all", "not-all"),
+        ("Logic not any", "not-any"),
+        ("Logic all", "all"),
+        ("Logic bool", "any"),
+    ):
+        assert f"{label} [enabled, secondary=2, selective-logic={logic}]:" in inspected
+        assert (
+            f"  - {label}: enabled, keys=['moon'], secondary=2, selective-logic={logic}, "
+            "secondary-keys=['night', 'sky'], order="
+        ) in debugged
+    assert "Logic off [enabled, secondary=2, secondary-filter=off]:" in inspected
+    assert "selective-logic" not in next(
+        line for line in inspected.splitlines() if line.startswith("  - Logic off")
+    )
+    off_debug = next(line for line in debugged.splitlines() if "Logic off:" in line)
+    assert "secondary-filter=off" in off_debug
+    assert "selective-logic" not in off_debug
+    bool_lines = [line for line in inspected.splitlines() + debugged.splitlines() if "Logic bool" in line]
+    assert bool_lines
+    assert all("selective-logic=any" in line for line in bool_lines)
+    assert all("not-all" not in line and "not-any" not in line for line in bool_lines)
+
+
+@pytest.mark.asyncio
 async def test_lore_runtime_fallback_round_trips_disabled_probability(tmp_path, monkeypatch):
     monkeypatch.setenv("HERMES_HOME", str(tmp_path / "hermes_home"))
     store = TavernStore(tmp_path / "rolls.sqlite3")
