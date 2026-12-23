@@ -3026,6 +3026,48 @@ async def test_lore_runtime_fallback_reimport_locks_late_exclusion_diagnostics(t
 
 
 @pytest.mark.asyncio
+async def test_lore_runtime_direct_bind_locks_probability_miss_when_secondary_filter_off(
+    tmp_path, monkeypatch,
+):
+    store = TavernStore(tmp_path / "direct-probability-off.sqlite3")
+    session_key = "telegram:chat:chat-1:thread:main:user:user-1"
+    store.start_session(session_key)
+    lorebook_id = store.save_lorebook(ImportedLorebook(
+        name="Direct Probability Off",
+        source="test",
+        raw=["legacy"],
+        entries=(
+            ImportedLorebookEntry(
+                id="chance-off", title="Chance Off", content="Hit", keys=("moon",),
+                secondary_keys=("night", "sky"), probability=0.5,
+                raw={"selective": False, "selectiveLogic": 3},
+            ),
+            ImportedLorebookEntry(
+                id="chance-on", title="Chance On", content="Hit", keys=("moon",),
+                secondary_keys=("night", "sky"), probability=0.5,
+                raw={"selectiveLogic": 3},
+            ),
+        ),
+    ))
+    store.set_session_lorebook(session_key, lorebook_id)
+
+    def always_miss(_self):
+        return 1.0
+
+    monkeypatch.setattr(random.Random, "random", always_miss)
+    tested = await TavernRuntime(store).handle_command(
+        RPCommand("lore", ["test", "moon"], "/rp lore test moon"), Event(),
+    )
+    lines = tested.splitlines()
+    assert "  - Chance Off: probability miss (0.5) | secondary-filter=off | position=before_char" in lines
+    off_line = next(line for line in lines if "Chance Off:" in line)
+    assert "selective-logic" not in off_line
+    assert "  - Chance On: secondary key filter miss (all) | selective-logic=all | position=before_char" in lines
+    on_line = next(line for line in lines if "Chance On:" in line)
+    assert "probability miss" not in on_line
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize("export_kind", ["native", "fallback"])
 async def test_lore_runtime_reimport_locks_probability_miss_when_secondary_filter_off(
     tmp_path, monkeypatch, export_kind,

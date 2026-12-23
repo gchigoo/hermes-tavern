@@ -2481,3 +2481,42 @@ def test_lorebook_match_debug_appends_secondary_filter_state_after_filter():
             assert "secondary-filter" not in line
     assert body not in debug
     assert filler.strip() not in debug
+
+
+def test_lorebook_match_debug_locks_probability_miss_when_secondary_filter_off():
+    """Selective-off probability misses keep the secondary-filter suffix."""
+    entries = [
+        {
+            "id": "chance-off",
+            "title": "Chance Off",
+            "content": "Hit",
+            "keys_json": json.dumps(["moon"]),
+            "secondary_keys_json": json.dumps(["night", "sky"]),
+            "enabled": 1,
+            "probability": 0.5,
+            "raw_json": {"selective": False, "selectiveLogic": 3},
+        },
+        {
+            "id": "zero-off",
+            "title": "Zero Off",
+            "content": "Hit",
+            "keys_json": json.dumps(["moon"]),
+            "secondary_keys_json": json.dumps(["night", "sky"]),
+            "enabled": 1,
+            "probability": 0,
+            "raw_json": {"selective": False, "selectiveLogic": 3},
+        },
+    ]
+
+    class _Miss:
+        def random(self):
+            return 1.0
+
+    result = match_lorebook_entries(entries, "moon", rng=_Miss())
+    assert "excluded Chance Off: probability miss (0.5) | secondary-filter=off" in result.debug
+    off_line = next(line for line in result.debug if "Chance Off:" in line)
+    assert "selective-logic" not in off_line
+    assert "excluded Zero Off: probability=0" in result.debug
+    zero_line = next(line for line in result.debug if "Zero Off:" in line)
+    assert "secondary-filter" not in zero_line
+    assert "selective-logic" not in zero_line
