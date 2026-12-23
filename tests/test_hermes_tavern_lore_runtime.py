@@ -2841,6 +2841,81 @@ async def test_lore_runtime_fallback_reimport_locks_selective_logic_diagnostics(
 
 
 @pytest.mark.asyncio
+async def test_lore_runtime_fallback_reimport_locks_late_exclusion_diagnostics(tmp_path, monkeypatch):
+    monkeypatch.setenv("HERMES_HOME", str(tmp_path / "hermes_home"))
+    session_key = "telegram:chat:chat-1:thread:main:user:user-1"
+    store = TavernStore(tmp_path / "fallback-late.sqlite3")
+    store.start_session(session_key)
+    filler = "x" * 4804
+    lorebook_id = store.save_lorebook(ImportedLorebook(
+        name="Fallback Late Exclusion",
+        source="test",
+        raw=["legacy"],
+        entries=(
+            ImportedLorebookEntry(
+                id="chance", title="Chance", content="Hit", keys=("moon",),
+                secondary_keys=("night", "sky"), priority=1, probability=0.5,
+                raw={"selectiveLogic": 3},
+            ),
+            ImportedLorebookEntry(
+                id="budget", title="Budget", content=filler, keys=("moon",),
+                secondary_keys=("night", "sky"), priority=-1,
+                raw={"selectiveLogic": 3},
+            ),
+            ImportedLorebookEntry(
+                id="budget-off", title="Budget Off", content=filler, keys=("moon",),
+                secondary_keys=("night", "sky"), priority=-2,
+                raw={"selective": False, "selectiveLogic": 3},
+            ),
+        ),
+    ))
+    lorebook_before = deepcopy(store.get_lorebook(lorebook_id))
+    entries_before = deepcopy(store.list_lorebook_entries(lorebook_id))
+
+    exported = await TavernRuntime(store).handle_command(
+        RPCommand("lore", ["export", lorebook_id], f"/rp lore export {lorebook_id}"), Event(),
+    )
+    export_path = _extract_export_path(exported)
+    payload = json.loads(export_path.read_text(encoding="utf-8"))
+    by_title = {entry["title"]: entry for entry in payload["entries"]}
+    assert by_title["Chance"]["probability"] == 0.5
+    assert by_title["Chance"]["selectiveLogic"] == 3
+    assert by_title["Budget"]["selectiveLogic"] == 3
+    assert by_title["Budget Off"]["selective"] is False
+    assert "selectiveLogic" not in by_title["Budget Off"]
+
+    assert deepcopy(store.get_lorebook(lorebook_id)) == lorebook_before
+    assert deepcopy(store.list_lorebook_entries(lorebook_id)) == entries_before
+
+    fresh = TavernStore(tmp_path / "reimport-late.sqlite3")
+    fresh.start_session(session_key)
+    runtime = TavernRuntime(fresh)
+    event = Event()
+    imported = await runtime.handle_command(
+        RPCommand("lore", ["import", str(export_path)], "/rp lore import"), event,
+    )
+    bound = await runtime.handle_command(
+        RPCommand("lore", ["use", "Fallback Late Exclusion"], "/rp lore use Fallback Late Exclusion"), event,
+    )
+    assert "Imported ST lorebook: Fallback Late Exclusion" in imported
+    assert "lorebook bound" in bound
+
+    def always_miss(_self):
+        return 1.0
+
+    monkeypatch.setattr(random.Random, "random", always_miss)
+    tested = await runtime.handle_command(
+        RPCommand("lore", ["test", "moon", "night", "sky"], "/rp lore test moon night sky"), event,
+    )
+    lines = tested.splitlines()
+    assert "  - Chance: probability miss (0.5) | selective-logic=all | position=before_char" in lines
+    assert "  - Budget: token budget exceeded | selective-logic=all | position=before_char" in lines
+    assert "  - Budget Off: token budget exceeded | secondary-filter=off | position=before_char" in lines
+    off_line = next(line for line in lines if "Budget Off:" in line)
+    assert "selective-logic" not in off_line
+
+
+@pytest.mark.asyncio
 async def test_lore_runtime_fallback_round_trips_disabled_probability(tmp_path, monkeypatch):
     monkeypatch.setenv("HERMES_HOME", str(tmp_path / "hermes_home"))
     store = TavernStore(tmp_path / "rolls.sqlite3")
