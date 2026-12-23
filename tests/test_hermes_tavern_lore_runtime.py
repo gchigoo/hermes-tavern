@@ -1900,6 +1900,116 @@ async def test_lore_runtime_native_raw_export_preserves_extensions_and_selective
 
 
 @pytest.mark.asyncio
+async def test_lore_runtime_native_reimport_locks_late_exclusion_diagnostics(tmp_path, monkeypatch):
+    monkeypatch.setenv("HERMES_HOME", str(tmp_path / "hermes_home"))
+    session_key = "telegram:chat:chat-1:thread:main:user:user-1"
+    filler = "x" * 4804
+    raw_payload = {
+        "name": "Native Late Exclusion",
+        "entries": {
+            "0": {
+                "uid": 0,
+                "comment": "Chance",
+                "content": "Hit",
+                "key": ["moon"],
+                "keysecondary": ["night", "sky"],
+                "enabled": True,
+                "useProbability": True,
+                "probability": 50,
+                "priority": 1,
+                "selectiveLogic": 3,
+            },
+            "1": {
+                "uid": 1,
+                "comment": "Budget",
+                "content": filler,
+                "key": ["moon"],
+                "keysecondary": ["night", "sky"],
+                "enabled": True,
+                "priority": -1,
+                "selectiveLogic": 3,
+            },
+            "2": {
+                "uid": 2,
+                "comment": "Budget Off",
+                "content": filler,
+                "key": ["moon"],
+                "keysecondary": ["night", "sky"],
+                "enabled": True,
+                "priority": -2,
+                "selective": False,
+                "selectiveLogic": 3,
+            },
+        },
+    }
+    snapshot = json.loads(json.dumps(raw_payload, ensure_ascii=False, sort_keys=True, allow_nan=False))
+    export_bytes = json.dumps(
+        snapshot, ensure_ascii=False, indent=2, allow_nan=False,
+    ).encode("utf-8")
+    store = TavernStore(tmp_path / "native-late.sqlite3")
+    store.start_session(session_key)
+    lorebook_id = store.save_lorebook(
+        ImportedLorebook(
+            name="Native Late Exclusion",
+            source="native-json",
+            raw=raw_payload,
+            entries=tuple(
+                ImportedLorebookEntry(
+                    id=str(uid),
+                    title=entry["comment"],
+                    content=entry["content"],
+                    keys=("moon",),
+                    secondary_keys=("night", "sky"),
+                    priority=entry["priority"],
+                    probability=0.5 if entry["comment"] == "Chance" else 1.0,
+                    raw=entry,
+                )
+                for uid, entry in enumerate(raw_payload["entries"].values())
+            ),
+            id="native-late-exclusion",
+        )
+    )
+    lorebook_before = deepcopy(store.get_lorebook(lorebook_id))
+    entries_before = deepcopy(store.list_lorebook_entries(lorebook_id))
+
+    exported = await TavernRuntime(store).handle_command(
+        RPCommand("lore", ["export", lorebook_id], f"/rp lore export {lorebook_id}"), Event(),
+    )
+    export_path = _extract_export_path(exported)
+    assert export_path.read_bytes() == export_bytes
+    assert snapshot == raw_payload
+    assert deepcopy(store.get_lorebook(lorebook_id)) == lorebook_before
+    assert deepcopy(store.list_lorebook_entries(lorebook_id)) == entries_before
+
+    fresh = TavernStore(tmp_path / "reimport-native-late.sqlite3")
+    fresh.start_session(session_key)
+    runtime = TavernRuntime(fresh)
+    event = Event()
+    imported = await runtime.handle_command(
+        RPCommand("lore", ["import", str(export_path)], "/rp lore import"), event,
+    )
+    bound = await runtime.handle_command(
+        RPCommand("lore", ["use", "Native Late Exclusion"], "/rp lore use Native Late Exclusion"), event,
+    )
+    assert "Imported ST lorebook: Native Late Exclusion" in imported
+    assert "lorebook bound" in bound
+
+    def always_miss(_self):
+        return 1.0
+
+    monkeypatch.setattr(random.Random, "random", always_miss)
+    tested = await runtime.handle_command(
+        RPCommand("lore", ["test", "moon", "night", "sky"], "/rp lore test moon night sky"), event,
+    )
+    lines = tested.splitlines()
+    assert "  - Chance: probability miss (0.5) | selective-logic=all | position=before_char" in lines
+    assert "  - Budget: token budget exceeded | selective-logic=all | position=before_char" in lines
+    assert "  - Budget Off: token budget exceeded | secondary-filter=off | position=before_char" in lines
+    off_line = next(line for line in lines if "Budget Off:" in line)
+    assert "selective-logic" not in off_line
+
+
+@pytest.mark.asyncio
 async def test_lore_runtime_export_preserves_existing_file_when_replace_fails(tmp_path, monkeypatch):
     monkeypatch.setenv("HERMES_HOME", str(tmp_path / "home"))
     store = TavernStore(tmp_path / "tavern.sqlite3")
