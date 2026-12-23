@@ -3026,6 +3026,141 @@ async def test_lore_runtime_fallback_reimport_locks_late_exclusion_diagnostics(t
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("export_kind", ["native", "fallback"])
+async def test_lore_runtime_reimport_locks_probability_miss_when_secondary_filter_off(
+    tmp_path, monkeypatch, export_kind,
+):
+    monkeypatch.setenv("HERMES_HOME", str(tmp_path / "hermes_home"))
+    session_key = "telegram:chat:chat-1:thread:main:user:user-1"
+    store = TavernStore(tmp_path / f"{export_kind}-probability-off.sqlite3")
+    store.start_session(session_key)
+    if export_kind == "native":
+        book_name = "Native Probability Off"
+        raw_payload = {
+            "name": book_name,
+            "entries": {
+                "0": {
+                    "uid": 0,
+                    "comment": "Chance Off",
+                    "content": "Hit",
+                    "key": ["moon"],
+                    "keysecondary": ["night", "sky"],
+                    "enabled": True,
+                    "useProbability": True,
+                    "probability": 50,
+                    "selective": False,
+                    "selectiveLogic": 3,
+                },
+                "1": {
+                    "uid": 1,
+                    "comment": "Chance On",
+                    "content": "Hit",
+                    "key": ["moon"],
+                    "keysecondary": ["night", "sky"],
+                    "enabled": True,
+                    "useProbability": True,
+                    "probability": 50,
+                    "selectiveLogic": 3,
+                },
+            },
+        }
+        snapshot = json.loads(json.dumps(raw_payload, ensure_ascii=False, sort_keys=True, allow_nan=False))
+        export_bytes = json.dumps(
+            snapshot, ensure_ascii=False, indent=2, allow_nan=False,
+        ).encode("utf-8")
+        lorebook_id = store.save_lorebook(
+            ImportedLorebook(
+                name=book_name,
+                source="native-json",
+                raw=raw_payload,
+                entries=tuple(
+                    ImportedLorebookEntry(
+                        id=str(uid),
+                        title=entry["comment"],
+                        content=entry["content"],
+                        keys=("moon",),
+                        secondary_keys=("night", "sky"),
+                        probability=0.5,
+                        raw=entry,
+                    )
+                    for uid, entry in enumerate(raw_payload["entries"].values())
+                ),
+                id="native-probability-off",
+            )
+        )
+    else:
+        book_name = "Fallback Probability Off"
+        raw_payload = None
+        snapshot = None
+        export_bytes = None
+        lorebook_id = store.save_lorebook(ImportedLorebook(
+            name=book_name,
+            source="test",
+            raw=["legacy"],
+            entries=(
+                ImportedLorebookEntry(
+                    id="chance-off", title="Chance Off", content="Hit", keys=("moon",),
+                    secondary_keys=("night", "sky"), probability=0.5,
+                    raw={"selective": False, "selectiveLogic": 3},
+                ),
+                ImportedLorebookEntry(
+                    id="chance-on", title="Chance On", content="Hit", keys=("moon",),
+                    secondary_keys=("night", "sky"), probability=0.5,
+                    raw={"selectiveLogic": 3},
+                ),
+            ),
+        ))
+    lorebook_before = deepcopy(store.get_lorebook(lorebook_id))
+    entries_before = deepcopy(store.list_lorebook_entries(lorebook_id))
+
+    exported = await TavernRuntime(store).handle_command(
+        RPCommand("lore", ["export", lorebook_id], f"/rp lore export {lorebook_id}"), Event(),
+    )
+    export_path = _extract_export_path(exported)
+    if export_kind == "native":
+        assert export_path.read_bytes() == export_bytes
+        assert snapshot == raw_payload
+    else:
+        payload = json.loads(export_path.read_text(encoding="utf-8"))
+        by_title = {entry["title"]: entry for entry in payload["entries"]}
+        assert by_title["Chance Off"]["selective"] is False
+        assert "selectiveLogic" not in by_title["Chance Off"]
+        assert by_title["Chance Off"]["probability"] == 0.5
+        assert by_title["Chance On"]["probability"] == 0.5
+        assert by_title["Chance On"]["selectiveLogic"] == 3
+    assert deepcopy(store.get_lorebook(lorebook_id)) == lorebook_before
+    assert deepcopy(store.list_lorebook_entries(lorebook_id)) == entries_before
+
+    fresh = TavernStore(tmp_path / f"reimport-{export_kind}-probability-off.sqlite3")
+    fresh.start_session(session_key)
+    runtime = TavernRuntime(fresh)
+    event = Event()
+    imported = await runtime.handle_command(
+        RPCommand("lore", ["import", str(export_path)], "/rp lore import"), event,
+    )
+    bound = await runtime.handle_command(
+        RPCommand("lore", ["use", book_name], f"/rp lore use {book_name}"), event,
+    )
+    assert f"Imported ST lorebook: {book_name}" in imported
+    assert "lorebook bound" in bound
+
+    def always_miss(_self):
+        return 1.0
+
+    monkeypatch.setattr(random.Random, "random", always_miss)
+    tested = await runtime.handle_command(
+        RPCommand("lore", ["test", "moon"], "/rp lore test moon"), event,
+    )
+    lines = tested.splitlines()
+    assert "  - Chance Off: probability miss (0.5) | secondary-filter=off | position=before_char" in lines
+    off_line = next(line for line in lines if "Chance Off:" in line)
+    assert "selective-logic" not in off_line
+    assert "  - Chance On: secondary key filter miss (all) | selective-logic=all | position=before_char" in lines
+    on_line = next(line for line in lines if "Chance On:" in line)
+    assert "probability miss" not in on_line
+
+
+@pytest.mark.asyncio
 async def test_lore_runtime_fallback_round_trips_disabled_probability(tmp_path, monkeypatch):
     monkeypatch.setenv("HERMES_HOME", str(tmp_path / "hermes_home"))
     store = TavernStore(tmp_path / "rolls.sqlite3")
