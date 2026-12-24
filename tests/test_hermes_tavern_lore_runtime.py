@@ -3203,6 +3203,121 @@ async def test_lore_runtime_reimport_locks_probability_miss_when_secondary_filte
 
 
 @pytest.mark.asyncio
+async def test_lore_runtime_import_locks_probability_miss_after_selective_match(
+    tmp_path, monkeypatch,
+):
+    path = tmp_path / "selective-probability.json"
+    path.write_text(json.dumps({
+        "name": "Selective Probability",
+        "entries": {
+            "0": {
+                "uid": 0,
+                "comment": "Keep",
+                "content": "The moon stays.",
+                "key": ["moon"],
+                "keysecondary": ["night", "sky"],
+                "enabled": True,
+                "selectiveLogic": 3,
+                "probability": 1,
+            },
+            "1": {
+                "uid": 1,
+                "comment": "Chance",
+                "content": "The moon flickers.",
+                "key": ["moon"],
+                "keysecondary": ["night", "sky"],
+                "enabled": True,
+                "useProbability": True,
+                "probability": 50,
+                "selectiveLogic": 3,
+            },
+        },
+    }), encoding="utf-8")
+    db_path = tmp_path / "selective-probability.sqlite3"
+    session_key = "telegram:chat:chat-1:thread:main:user:user-1"
+    store = TavernStore(db_path)
+    store.start_session(session_key)
+    runtime = TavernRuntime(store)
+    event = Event()
+    imported = await runtime.handle_command(
+        RPCommand("lore", ["import", str(path)], "/rp lore import"), event,
+    )
+    bound = await runtime.handle_command(
+        RPCommand("lore", ["use", "Selective Probability"], "/rp lore use Selective Probability"), event,
+    )
+    assert "Imported ST lorebook: Selective Probability" in imported
+    assert "lorebook bound" in bound
+
+    book = store.get_lorebook("Selective Probability")
+    assert book is not None
+    stored = {entry["title"]: entry for entry in store.list_lorebook_entries(book["id"])}
+    assert json.loads(stored["Keep"]["secondary_keys_json"]) == ["night", "sky"]
+    assert json.loads(stored["Chance"]["secondary_keys_json"]) == ["night", "sky"]
+    assert stored["Chance"]["probability"] == 0.5
+    assert json.loads(stored["Chance"]["raw_json"])["selectiveLogic"] == 3
+    assert json.loads(stored["Keep"]["raw_json"])["selectiveLogic"] == 3
+
+    draws = {"count": 0}
+
+    def always_miss(_self):
+        draws["count"] += 1
+        return 1.0
+
+    monkeypatch.setattr(random.Random, "random", always_miss)
+
+    night_only = await runtime.handle_command(
+        RPCommand("lore", ["test", "moon", "night"], "/rp lore test moon night"), event,
+    )
+    night_draws = draws["count"]
+    draws["count"] = 0
+    sky_only = await runtime.handle_command(
+        RPCommand("lore", ["test", "moon", "sky"], "/rp lore test moon sky"), event,
+    )
+    sky_draws = draws["count"]
+    draws["count"] = 0
+    tested = await runtime.handle_command(
+        RPCommand("lore", ["test", "moon", "night", "sky"], "/rp lore test moon night sky"), event,
+    )
+    full_draws = draws["count"]
+
+    for partial in (night_only, sky_only):
+        partial_lines = partial.splitlines()
+        assert "Lorebook test: 0 matched, 2 excluded" in partial_lines[0]
+        assert (
+            "  - Keep: secondary key filter miss (all) | selective-logic=all | position=before_char"
+            in partial_lines
+        )
+        assert (
+            "  - Chance: secondary key filter miss (all) | selective-logic=all | position=before_char"
+            in partial_lines
+        )
+    assert night_draws == 0
+    assert sky_draws == 0
+
+    lines = tested.splitlines()
+    assert "Lorebook test: 1 matched, 1 excluded" in lines[0]
+    assert "  + Keep: key match: moon | selective-logic=all | position=before_char" in lines
+    assert (
+        "  - Chance: probability miss (0.5) | selective-logic=all | position=before_char"
+        in lines
+    )
+    chance_line = next(line for line in lines if "Chance:" in line)
+    assert "secondary-filter=off" not in chance_line
+    assert full_draws == 1
+
+    from plugins.hermes_tavern.runtime_prompt_modules import session_lore_modules
+
+    session_before = store.get_active_session(session_key)
+    assert session_before is not None
+    draws["count"] = 0
+    modules = session_lore_modules(runtime, session_before, "moon night sky", [])
+    assert [(module.name, module.content) for module in modules] == [
+        ("lore:Keep", "The moon stays."),
+    ]
+    assert draws["count"] == 1
+
+
+@pytest.mark.asyncio
 async def test_lore_runtime_fallback_round_trips_disabled_probability(tmp_path, monkeypatch):
     monkeypatch.setenv("HERMES_HOME", str(tmp_path / "hermes_home"))
     store = TavernStore(tmp_path / "rolls.sqlite3")
