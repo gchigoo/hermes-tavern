@@ -3318,6 +3318,167 @@ async def test_lore_runtime_import_locks_probability_miss_after_selective_match(
 
 
 @pytest.mark.asyncio
+async def test_lore_runtime_fallback_reimport_locks_probability_miss_after_selective_match(
+    tmp_path, monkeypatch,
+):
+    monkeypatch.setenv("HERMES_HOME", str(tmp_path / "hermes_home"))
+    session_key = "telegram:chat:chat-1:thread:main:user:user-1"
+    store = TavernStore(tmp_path / "fallback-selective-probability.sqlite3")
+    store.start_session(session_key)
+    lorebook_id = store.save_lorebook(ImportedLorebook(
+        name="Fallback Selective Probability",
+        source="test",
+        raw=["legacy"],
+        entries=(
+            ImportedLorebookEntry(
+                id="keep", title="Keep", content="The moon stays.", keys=("moon",),
+                secondary_keys=("night", "sky"), probability=1.0,
+                raw={"selectiveLogic": 3},
+            ),
+            ImportedLorebookEntry(
+                id="chance", title="Chance", content="The moon flickers.", keys=("moon",),
+                secondary_keys=("night", "sky"), probability=0.5,
+                raw={"selectiveLogic": 3},
+            ),
+        ),
+    ))
+    lorebook_before = deepcopy(store.get_lorebook(lorebook_id))
+    entries_before = deepcopy(store.list_lorebook_entries(lorebook_id))
+
+    exported = await TavernRuntime(store).handle_command(
+        RPCommand("lore", ["export", lorebook_id], f"/rp lore export {lorebook_id}"), Event(),
+    )
+    export_path = _extract_export_path(exported)
+    payload = json.loads(export_path.read_text(encoding="utf-8"))
+    by_title = {entry["title"]: entry for entry in payload["entries"]}
+    assert by_title["Keep"]["selectiveLogic"] == 3
+    assert by_title["Chance"]["selectiveLogic"] == 3
+    assert by_title["Keep"]["secondary_keys"] == ["night", "sky"]
+    assert by_title["Chance"]["secondary_keys"] == ["night", "sky"]
+    assert by_title["Chance"]["probability"] == 0.5
+    assert deepcopy(store.get_lorebook(lorebook_id)) == lorebook_before
+    assert deepcopy(store.list_lorebook_entries(lorebook_id)) == entries_before
+
+    db_path = tmp_path / "reimport-selective-probability.sqlite3"
+    fresh = TavernStore(db_path)
+    fresh.start_session(session_key)
+    runtime = TavernRuntime(fresh)
+    event = Event()
+    imported = await runtime.handle_command(
+        RPCommand("lore", ["import", str(export_path)], "/rp lore import"), event,
+    )
+    bound = await runtime.handle_command(
+        RPCommand(
+            "lore", ["use", "Fallback Selective Probability"],
+            "/rp lore use Fallback Selective Probability",
+        ),
+        event,
+    )
+    assert "Imported ST lorebook: Fallback Selective Probability" in imported
+    assert "lorebook bound" in bound
+
+    reopened = TavernStore(db_path)
+    book = reopened.get_lorebook("Fallback Selective Probability")
+    assert book is not None
+    stored = {entry["title"]: entry for entry in reopened.list_lorebook_entries(book["id"])}
+    assert json.loads(stored["Keep"]["secondary_keys_json"]) == ["night", "sky"]
+    assert json.loads(stored["Chance"]["secondary_keys_json"]) == ["night", "sky"]
+    assert stored["Chance"]["probability"] == 0.5
+    assert json.loads(stored["Chance"]["raw_json"])["selectiveLogic"] == 3
+    assert json.loads(stored["Keep"]["raw_json"])["selectiveLogic"] == 3
+
+    runtime = TavernRuntime(reopened)
+    draws = {"count": 0}
+
+    def always_miss(_self):
+        draws["count"] += 1
+        return 1.0
+
+    monkeypatch.setattr(random.Random, "random", always_miss)
+    night_only = await runtime.handle_command(
+        RPCommand("lore", ["test", "moon", "night"], "/rp lore test moon night"), event,
+    )
+    night_draws = draws["count"]
+    draws["count"] = 0
+    sky_only = await runtime.handle_command(
+        RPCommand("lore", ["test", "moon", "sky"], "/rp lore test moon sky"), event,
+    )
+    sky_draws = draws["count"]
+    draws["count"] = 0
+    tested = await runtime.handle_command(
+        RPCommand("lore", ["test", "moon", "night", "sky"], "/rp lore test moon night sky"), event,
+    )
+    full_draws = draws["count"]
+
+    for partial in (night_only, sky_only):
+        partial_lines = partial.splitlines()
+        assert "Lorebook test: 0 matched, 2 excluded" in partial_lines[0]
+        assert (
+            "  - Keep: secondary key filter miss (all) | selective-logic=all | position=before_char"
+            in partial_lines
+        )
+        assert (
+            "  - Chance: secondary key filter miss (all) | selective-logic=all | position=before_char"
+            in partial_lines
+        )
+    assert night_draws == 0
+    assert sky_draws == 0
+
+    lines = tested.splitlines()
+    assert "Lorebook test: 1 matched, 1 excluded" in lines[0]
+    assert "  + Keep: key match: moon | selective-logic=all | position=before_char" in lines
+    assert (
+        "  - Chance: probability miss (0.5) | selective-logic=all | position=before_char"
+        in lines
+    )
+    chance_line = next(line for line in lines if "Chance:" in line)
+    assert "secondary-filter=off" not in chance_line
+    assert full_draws == 1
+
+    debugged = await runtime.handle_command(
+        RPCommand("lore", ["debug"], "/rp lore debug"), event,
+    )
+    for label in ("Keep", "Chance"):
+        assert (
+            f"  - {label}: enabled, keys=['moon'], secondary=2, selective-logic=all, "
+            "secondary-keys=['night', 'sky'], order="
+        ) in debugged
+
+    from plugins.hermes_tavern.runtime_prompt_modules import session_lore_modules
+
+    session_before = reopened.get_active_session(session_key)
+    assert session_before is not None
+    draws["count"] = 0
+    modules = session_lore_modules(runtime, session_before, "moon night sky", [])
+    assert [(module.name, module.content) for module in modules] == [
+        ("lore:Keep", "The moon stays."),
+    ]
+    assert draws["count"] == 1
+
+    def always_hit(_self):
+        draws["count"] += 1
+        return 0.0
+
+    monkeypatch.setattr(random.Random, "random", always_hit)
+    draws["count"] = 0
+    hit = await runtime.handle_command(
+        RPCommand("lore", ["test", "moon", "night", "sky"], "/rp lore test moon night sky"), event,
+    )
+    hit_lines = hit.splitlines()
+    assert "Lorebook test: 2 matched, 0 excluded" in hit_lines[0]
+    assert "  + Keep: key match: moon | selective-logic=all | position=before_char" in hit_lines
+    assert "  + Chance: key match: moon | selective-logic=all | position=before_char" in hit_lines
+    assert draws["count"] == 1
+    draws["count"] = 0
+    hit_modules = session_lore_modules(runtime, session_before, "moon night sky", [])
+    assert [(module.name, module.content) for module in hit_modules] == [
+        ("lore:Chance", "The moon flickers."),
+        ("lore:Keep", "The moon stays."),
+    ]
+    assert draws["count"] == 1
+
+
+@pytest.mark.asyncio
 async def test_lore_runtime_fallback_round_trips_disabled_probability(tmp_path, monkeypatch):
     monkeypatch.setenv("HERMES_HOME", str(tmp_path / "hermes_home"))
     store = TavernStore(tmp_path / "rolls.sqlite3")
