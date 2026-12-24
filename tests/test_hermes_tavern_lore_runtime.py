@@ -3644,6 +3644,79 @@ async def test_lore_runtime_fallback_reimport_locks_disabled_probability_after_s
 
 
 @pytest.mark.asyncio
+async def test_lore_runtime_selective_not_any_mismatch_skips_probability_draw(
+    tmp_path, monkeypatch,
+):
+    store = TavernStore(tmp_path / "selective-not-any-probability.sqlite3")
+    session_key = "telegram:chat:chat-1:thread:main:user:user-1"
+    store.start_session(session_key)
+    lorebook_id = store.save_lorebook(ImportedLorebook(
+        name="Selective Not Any Probability",
+        source="test",
+        raw=["legacy"],
+        entries=(
+            ImportedLorebookEntry(
+                id="keep", title="Keep", content="The moon stays.", keys=("moon",),
+                secondary_keys=("night", "sky"), probability=1.0,
+                raw={"selectiveLogic": 2},
+            ),
+            ImportedLorebookEntry(
+                id="chance", title="Chance", content="The moon flickers.", keys=("moon",),
+                secondary_keys=("night", "sky"), probability=0.5,
+                raw={"selectiveLogic": 2},
+            ),
+        ),
+    ))
+    store.set_session_lorebook(session_key, lorebook_id)
+
+    stored = {entry["title"]: entry for entry in store.list_lorebook_entries(lorebook_id)}
+    assert stored["Chance"]["probability"] == 0.5
+    assert json.loads(stored["Chance"]["raw_json"])["selectiveLogic"] == 2
+    assert json.loads(stored["Keep"]["raw_json"])["selectiveLogic"] == 2
+
+    draws = {"count": 0}
+
+    def always_miss(_self):
+        draws["count"] += 1
+        return 1.0
+
+    monkeypatch.setattr(random.Random, "random", always_miss)
+    runtime = TavernRuntime(store)
+    event = Event()
+
+    mismatched = await runtime.handle_command(
+        RPCommand("lore", ["test", "moon", "night"], "/rp lore test moon night"), event,
+    )
+    mismatch_draws = draws["count"]
+    mismatch_lines = mismatched.splitlines()
+    assert "Lorebook test: 0 matched, 2 excluded" in mismatch_lines[0]
+    assert (
+        "  - Keep: secondary key filter miss (not any) | selective-logic=not-any | position=before_char"
+        in mismatch_lines
+    )
+    assert (
+        "  - Chance: secondary key filter miss (not any) | selective-logic=not-any | position=before_char"
+        in mismatch_lines
+    )
+    chance_miss = next(line for line in mismatch_lines if "Chance:" in line)
+    assert "probability miss" not in chance_miss
+    assert mismatch_draws == 0
+
+    draws["count"] = 0
+    tested = await runtime.handle_command(
+        RPCommand("lore", ["test", "moon"], "/rp lore test moon"), event,
+    )
+    lines = tested.splitlines()
+    assert "Lorebook test: 1 matched, 1 excluded" in lines[0]
+    assert "  + Keep: key match: moon | selective-logic=not-any | position=before_char" in lines
+    assert (
+        "  - Chance: probability miss (0.5) | selective-logic=not-any | position=before_char"
+        in lines
+    )
+    assert draws["count"] == 1
+
+
+@pytest.mark.asyncio
 async def test_lore_runtime_fallback_round_trips_disabled_probability(tmp_path, monkeypatch):
     monkeypatch.setenv("HERMES_HOME", str(tmp_path / "hermes_home"))
     store = TavernStore(tmp_path / "rolls.sqlite3")
