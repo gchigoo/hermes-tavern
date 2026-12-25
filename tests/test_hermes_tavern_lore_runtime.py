@@ -3858,6 +3858,175 @@ async def test_lore_runtime_fallback_reimport_not_all_mismatch_skips_probability
 
 
 @pytest.mark.asyncio
+async def test_lore_runtime_fallback_reimport_and_all_preserves_probability_draw_order(
+    tmp_path, monkeypatch,
+):
+    monkeypatch.setenv("HERMES_HOME", str(tmp_path / "hermes_home"))
+    session_key = "telegram:chat:chat-1:thread:main:user:user-1"
+    store = TavernStore(tmp_path / "fallback-and-all-draw-order.sqlite3")
+    store.start_session(session_key)
+    lorebook_id = store.save_lorebook(ImportedLorebook(
+        name="Fallback And All Draw Order",
+        source="test",
+        raw=["legacy"],
+        entries=(
+            ImportedLorebookEntry(
+                id="first", title="First", content="The moon lights the sky.", keys=("moon",),
+                secondary_keys=("night", "sky"), probability=0.5, insertion_order=10,
+                raw={"selectiveLogic": 3},
+            ),
+            ImportedLorebookEntry(
+                id="second", title="Second", content="The moon marks the star.", keys=("moon",),
+                secondary_keys=("night", "star"), probability=0.5, insertion_order=20,
+                raw={"selectiveLogic": 3},
+            ),
+        ),
+    ))
+    lorebook_before = deepcopy(store.get_lorebook(lorebook_id))
+    entries_before = deepcopy(store.list_lorebook_entries(lorebook_id))
+    assert [entry["title"] for entry in entries_before] == ["First", "Second"]
+    assert [entry["insertion_order"] for entry in entries_before] == [10, 20]
+    assert entries_before[0]["priority"] == entries_before[1]["priority"]
+
+    exported = await TavernRuntime(store).handle_command(
+        RPCommand("lore", ["export", lorebook_id], f"/rp lore export {lorebook_id}"), Event(),
+    )
+    export_path = _extract_export_path(exported)
+    payload = json.loads(export_path.read_text(encoding="utf-8"))
+    assert [entry["title"] for entry in payload["entries"]] == ["First", "Second"]
+    by_title = {entry["title"]: entry for entry in payload["entries"]}
+    assert by_title["First"]["selectiveLogic"] == 3
+    assert by_title["Second"]["selectiveLogic"] == 3
+    assert by_title["First"]["secondary_keys"] == ["night", "sky"]
+    assert by_title["Second"]["secondary_keys"] == ["night", "star"]
+    assert by_title["First"]["probability"] == 0.5
+    assert by_title["Second"]["probability"] == 0.5
+    assert by_title["First"]["insertion_order"] == 10
+    assert by_title["Second"]["insertion_order"] == 20
+    assert by_title["First"]["priority"] == by_title["Second"]["priority"]
+    assert deepcopy(store.get_lorebook(lorebook_id)) == lorebook_before
+    assert deepcopy(store.list_lorebook_entries(lorebook_id)) == entries_before
+
+    db_path = tmp_path / "reimport-and-all-draw-order.sqlite3"
+    fresh = TavernStore(db_path)
+    fresh.start_session(session_key)
+    runtime = TavernRuntime(fresh)
+    event = Event()
+    imported = await runtime.handle_command(
+        RPCommand("lore", ["import", str(export_path)], "/rp lore import"), event,
+    )
+    bound = await runtime.handle_command(
+        RPCommand(
+            "lore", ["use", "Fallback And All Draw Order"],
+            "/rp lore use Fallback And All Draw Order",
+        ),
+        event,
+    )
+    assert "Imported ST lorebook: Fallback And All Draw Order" in imported
+    assert "lorebook bound" in bound
+
+    reopened = TavernStore(db_path)
+    book = reopened.get_lorebook("Fallback And All Draw Order")
+    assert book is not None
+    ordered = reopened.list_lorebook_entries(book["id"])
+    assert [entry["title"] for entry in ordered] == ["First", "Second"]
+    assert [entry["insertion_order"] for entry in ordered] == [10, 20]
+    assert ordered[0]["priority"] == ordered[1]["priority"]
+    stored = {entry["title"]: entry for entry in ordered}
+    assert json.loads(stored["First"]["secondary_keys_json"]) == ["night", "sky"]
+    assert json.loads(stored["Second"]["secondary_keys_json"]) == ["night", "star"]
+    assert stored["First"]["probability"] == 0.5
+    assert stored["Second"]["probability"] == 0.5
+    assert json.loads(stored["First"]["raw_json"])["selectiveLogic"] == 3
+    assert json.loads(stored["Second"]["raw_json"])["selectiveLogic"] == 3
+
+    runtime = TavernRuntime(reopened)
+    sequence = (0.1, 0.9)
+    draws = {"count": 0, "index": 0}
+
+    def sequenced_random(_self):
+        value = sequence[draws["index"]]
+        draws["index"] += 1
+        draws["count"] += 1
+        return value
+
+    def reset_draws():
+        draws["count"] = 0
+        draws["index"] = 0
+
+    monkeypatch.setattr(random.Random, "random", sequenced_random)
+    suffix = "| selective-logic=all | position=before_char"
+    session = reopened.get_active_session(session_key)
+    assert session is not None
+    from plugins.hermes_tavern.runtime_prompt_modules import session_lore_modules
+
+    cases = (
+        (
+            "moon night",
+            0,
+            "Lorebook test: 0 matched, 2 excluded",
+            (
+                "  - First: secondary key filter miss (all) | selective-logic=all | position=before_char",
+                "  - Second: secondary key filter miss (all) | selective-logic=all | position=before_char",
+            ),
+            [],
+        ),
+        (
+            "moon night star",
+            1,
+            "Lorebook test: 1 matched, 1 excluded",
+            (
+                "  + Second: key match: moon | selective-logic=all | position=before_char",
+                "  - First: secondary key filter miss (all) | selective-logic=all | position=before_char",
+            ),
+            [("lore:Second", "The moon marks the star.")],
+        ),
+        (
+            "moon night sky",
+            1,
+            "Lorebook test: 1 matched, 1 excluded",
+            (
+                "  + First: key match: moon | selective-logic=all | position=before_char",
+                "  - Second: secondary key filter miss (all) | selective-logic=all | position=before_char",
+            ),
+            [("lore:First", "The moon lights the sky.")],
+        ),
+        (
+            "moon night sky star",
+            2,
+            "Lorebook test: 1 matched, 1 excluded",
+            (
+                "  + First: key match: moon | selective-logic=all | position=before_char",
+                "  - Second: probability miss (0.5) | selective-logic=all | position=before_char",
+            ),
+            [("lore:First", "The moon lights the sky.")],
+        ),
+    )
+    for message, expected_draws, total, expected_lines, expected_modules in cases:
+        reset_draws()
+        tested = await runtime.handle_command(
+            RPCommand("lore", ["test", *message.split()], f"/rp lore test {message}"), event,
+        )
+        lines = tested.splitlines()
+        assert total in lines[0]
+        for expected in expected_lines:
+            assert expected in lines
+        assert all(
+            suffix in line
+            for line in lines
+            if line.startswith("  + ") or line.startswith("  - ")
+        )
+        if expected_draws < 2:
+            assert "probability miss" not in tested
+        assert draws["count"] == expected_draws
+
+        reset_draws()
+        modules = session_lore_modules(runtime, session, message, [])
+        assert [(module.name, module.content) for module in modules] == expected_modules
+        assert draws["count"] == expected_draws
+
+
+@pytest.mark.asyncio
 async def test_lore_runtime_fallback_round_trips_disabled_probability(tmp_path, monkeypatch):
     monkeypatch.setenv("HERMES_HOME", str(tmp_path / "hermes_home"))
     store = TavernStore(tmp_path / "rolls.sqlite3")
