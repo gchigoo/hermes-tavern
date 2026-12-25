@@ -4205,6 +4205,142 @@ async def test_lore_runtime_fallback_reimport_disabled_entry_skips_probability_d
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("draw", "header", "expected_lines", "expected_modules"),
+    [
+        (
+            0.1,
+            "Lorebook test: 1 matched, 1 excluded",
+            [
+                "  + Eligible: key match: moon | position=before_char",
+                "  - Miss: no primary key match | position=before_char",
+            ],
+            [("lore:Eligible", "Eligible lore.")],
+        ),
+        (
+            0.9,
+            "Lorebook test: 0 matched, 2 excluded",
+            [
+                "  - Miss: no primary key match | position=before_char",
+                "  - Eligible: probability miss (0.5) | position=before_char",
+            ],
+            [],
+        ),
+    ],
+    ids=["hit", "miss"],
+)
+async def test_lore_runtime_fallback_reimport_primary_miss_skips_probability_draw(
+    tmp_path, monkeypatch, draw, header, expected_lines, expected_modules,
+):
+    monkeypatch.setenv("HERMES_HOME", str(tmp_path / "hermes_home"))
+    session_key = "telegram:chat:chat-1:thread:main:user:user-1"
+    store = TavernStore(tmp_path / "fallback-primary-miss-draw.sqlite3")
+    store.start_session(session_key)
+    lorebook_id = store.save_lorebook(ImportedLorebook(
+        name="Fallback Primary Miss Draw",
+        source="test",
+        raw=["legacy"],
+        entries=(
+            ImportedLorebookEntry(
+                id="miss", title="Miss", content="Miss lore.", keys=("sun",),
+                probability=0.5, insertion_order=10,
+            ),
+            ImportedLorebookEntry(
+                id="eligible", title="Eligible", content="Eligible lore.", keys=("moon",),
+                probability=0.5, insertion_order=20,
+            ),
+        ),
+    ))
+    lorebook_before = deepcopy(store.get_lorebook(lorebook_id))
+    entries_before = deepcopy(store.list_lorebook_entries(lorebook_id))
+    assert [entry["title"] for entry in entries_before] == ["Miss", "Eligible"]
+    assert [json.loads(entry["keys_json"]) for entry in entries_before] == [["sun"], ["moon"]]
+    assert [entry["insertion_order"] for entry in entries_before] == [10, 20]
+    assert [entry["probability"] for entry in entries_before] == [0.5, 0.5]
+    assert [entry["enabled"] for entry in entries_before] == [1, 1]
+    assert entries_before[0]["priority"] == entries_before[1]["priority"]
+
+    exported = await TavernRuntime(store).handle_command(
+        RPCommand("lore", ["export", lorebook_id], f"/rp lore export {lorebook_id}"), Event(),
+    )
+    export_path = _extract_export_path(exported)
+    payload = json.loads(export_path.read_text(encoding="utf-8"))
+    assert [entry["title"] for entry in payload["entries"]] == ["Miss", "Eligible"]
+    assert [entry["keys"] for entry in payload["entries"]] == [["sun"], ["moon"]]
+    assert [entry["insertion_order"] for entry in payload["entries"]] == [10, 20]
+    assert [entry["probability"] for entry in payload["entries"]] == [0.5, 0.5]
+    assert [entry["enabled"] for entry in payload["entries"]] == [True, True]
+    assert payload["entries"][0]["priority"] == payload["entries"][1]["priority"]
+    assert deepcopy(store.get_lorebook(lorebook_id)) == lorebook_before
+    assert deepcopy(store.list_lorebook_entries(lorebook_id)) == entries_before
+
+    db_path = tmp_path / "reimport-primary-miss-draw.sqlite3"
+    fresh = TavernStore(db_path)
+    fresh.start_session(session_key)
+    runtime = TavernRuntime(fresh)
+    event = Event()
+    imported = await runtime.handle_command(
+        RPCommand("lore", ["import", str(export_path)], "/rp lore import"), event,
+    )
+    bound = await runtime.handle_command(
+        RPCommand(
+            "lore", ["use", "Fallback Primary Miss Draw"],
+            "/rp lore use Fallback Primary Miss Draw",
+        ),
+        event,
+    )
+    assert "Imported ST lorebook: Fallback Primary Miss Draw" in imported
+    assert "lorebook bound" in bound
+
+    reopened = TavernStore(db_path)
+    book = reopened.get_lorebook("Fallback Primary Miss Draw")
+    assert book is not None
+    ordered = reopened.list_lorebook_entries(book["id"])
+    assert [entry["title"] for entry in ordered] == ["Miss", "Eligible"]
+    assert [json.loads(entry["keys_json"]) for entry in ordered] == [["sun"], ["moon"]]
+    assert [entry["insertion_order"] for entry in ordered] == [10, 20]
+    assert [entry["probability"] for entry in ordered] == [0.5, 0.5]
+    assert [entry["enabled"] for entry in ordered] == [1, 1]
+    assert ordered[0]["priority"] == ordered[1]["priority"]
+
+    runtime = TavernRuntime(reopened)
+    draws = {"count": 0}
+
+    def single_draw(_self):
+        if draws["count"] >= 1:
+            raise AssertionError("unexpected probability draw")
+        draws["count"] += 1
+        return draw
+
+    def reset_draws():
+        draws["count"] = 0
+
+    monkeypatch.setattr(random.Random, "random", single_draw)
+    session = reopened.get_active_session(session_key)
+    assert session is not None
+    from plugins.hermes_tavern.runtime_prompt_modules import session_lore_modules
+
+    reset_draws()
+    tested = await runtime.handle_command(
+        RPCommand("lore", ["test", "moon"], "/rp lore test moon"), event,
+    )
+    lines = tested.splitlines()
+    assert header in lines[0]
+    actual = [
+        line
+        for line in lines
+        if line.startswith("  + ") or line.startswith("  - ")
+    ]
+    assert actual == expected_lines
+    assert draws["count"] == 1
+
+    reset_draws()
+    modules = session_lore_modules(runtime, session, "moon", [])
+    assert [(module.name, module.content) for module in modules] == expected_modules
+    assert draws["count"] == 1
+
+
+@pytest.mark.asyncio
 async def test_lore_runtime_fallback_round_trips_disabled_probability(tmp_path, monkeypatch):
     monkeypatch.setenv("HERMES_HOME", str(tmp_path / "hermes_home"))
     store = TavernStore(tmp_path / "rolls.sqlite3")
