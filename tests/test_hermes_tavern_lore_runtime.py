@@ -3858,8 +3858,106 @@ async def test_lore_runtime_fallback_reimport_not_all_mismatch_skips_probability
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("logic", "logic_label", "cases"),
+    [
+        (
+            3,
+            "all",
+            (
+                (
+                    "moon night",
+                    0,
+                    "Lorebook test: 0 matched, 2 excluded",
+                    (
+                        "  - First: secondary key filter miss (all) | selective-logic=all | position=before_char",
+                        "  - Second: secondary key filter miss (all) | selective-logic=all | position=before_char",
+                    ),
+                    [],
+                ),
+                (
+                    "moon night star",
+                    1,
+                    "Lorebook test: 1 matched, 1 excluded",
+                    (
+                        "  + Second: key match: moon | selective-logic=all | position=before_char",
+                        "  - First: secondary key filter miss (all) | selective-logic=all | position=before_char",
+                    ),
+                    [("lore:Second", "The moon marks the star.")],
+                ),
+                (
+                    "moon night sky",
+                    1,
+                    "Lorebook test: 1 matched, 1 excluded",
+                    (
+                        "  + First: key match: moon | selective-logic=all | position=before_char",
+                        "  - Second: secondary key filter miss (all) | selective-logic=all | position=before_char",
+                    ),
+                    [("lore:First", "The moon lights the sky.")],
+                ),
+                (
+                    "moon night sky star",
+                    2,
+                    "Lorebook test: 1 matched, 1 excluded",
+                    (
+                        "  + First: key match: moon | selective-logic=all | position=before_char",
+                        "  - Second: probability miss (0.5) | selective-logic=all | position=before_char",
+                    ),
+                    [("lore:First", "The moon lights the sky.")],
+                ),
+            ),
+        ),
+        (
+            0,
+            "any",
+            (
+                (
+                    "moon",
+                    0,
+                    "Lorebook test: 0 matched, 2 excluded",
+                    (
+                        "  - First: secondary key filter miss | selective-logic=any | position=before_char",
+                        "  - Second: secondary key filter miss | selective-logic=any | position=before_char",
+                    ),
+                    [],
+                ),
+                (
+                    "moon star",
+                    1,
+                    "Lorebook test: 1 matched, 1 excluded",
+                    (
+                        "  + Second: key match: moon | selective-logic=any | position=before_char",
+                        "  - First: secondary key filter miss | selective-logic=any | position=before_char",
+                    ),
+                    [("lore:Second", "The moon marks the star.")],
+                ),
+                (
+                    "moon sky",
+                    1,
+                    "Lorebook test: 1 matched, 1 excluded",
+                    (
+                        "  + First: key match: moon | selective-logic=any | position=before_char",
+                        "  - Second: secondary key filter miss | selective-logic=any | position=before_char",
+                    ),
+                    [("lore:First", "The moon lights the sky.")],
+                ),
+                (
+                    "moon night",
+                    2,
+                    "Lorebook test: 1 matched, 1 excluded",
+                    (
+                        "  + First: key match: moon | selective-logic=any | position=before_char",
+                        "  - Second: probability miss (0.5) | selective-logic=any | position=before_char",
+                    ),
+                    [("lore:First", "The moon lights the sky.")],
+                ),
+            ),
+        ),
+    ],
+    ids=["and-all", "and-any"],
+)
 async def test_lore_runtime_fallback_reimport_and_all_preserves_probability_draw_order(
-    tmp_path, monkeypatch,
+    tmp_path, monkeypatch, logic, logic_label, cases,
 ):
     monkeypatch.setenv("HERMES_HOME", str(tmp_path / "hermes_home"))
     session_key = "telegram:chat:chat-1:thread:main:user:user-1"
@@ -3873,12 +3971,12 @@ async def test_lore_runtime_fallback_reimport_and_all_preserves_probability_draw
             ImportedLorebookEntry(
                 id="first", title="First", content="The moon lights the sky.", keys=("moon",),
                 secondary_keys=("night", "sky"), probability=0.5, insertion_order=10,
-                raw={"selectiveLogic": 3},
+                raw={"selectiveLogic": logic},
             ),
             ImportedLorebookEntry(
                 id="second", title="Second", content="The moon marks the star.", keys=("moon",),
                 secondary_keys=("night", "star"), probability=0.5, insertion_order=20,
-                raw={"selectiveLogic": 3},
+                raw={"selectiveLogic": logic},
             ),
         ),
     ))
@@ -3895,8 +3993,9 @@ async def test_lore_runtime_fallback_reimport_and_all_preserves_probability_draw
     payload = json.loads(export_path.read_text(encoding="utf-8"))
     assert [entry["title"] for entry in payload["entries"]] == ["First", "Second"]
     by_title = {entry["title"]: entry for entry in payload["entries"]}
-    assert by_title["First"]["selectiveLogic"] == 3
-    assert by_title["Second"]["selectiveLogic"] == 3
+    for title in ("First", "Second"):
+        exported_logic = by_title[title]["selectiveLogic"]
+        assert type(exported_logic) is int and exported_logic == logic
     assert by_title["First"]["secondary_keys"] == ["night", "sky"]
     assert by_title["Second"]["secondary_keys"] == ["night", "star"]
     assert by_title["First"]["probability"] == 0.5
@@ -3937,8 +4036,9 @@ async def test_lore_runtime_fallback_reimport_and_all_preserves_probability_draw
     assert json.loads(stored["Second"]["secondary_keys_json"]) == ["night", "star"]
     assert stored["First"]["probability"] == 0.5
     assert stored["Second"]["probability"] == 0.5
-    assert json.loads(stored["First"]["raw_json"])["selectiveLogic"] == 3
-    assert json.loads(stored["Second"]["raw_json"])["selectiveLogic"] == 3
+    for title in ("First", "Second"):
+        stored_logic = json.loads(stored[title]["raw_json"])["selectiveLogic"]
+        assert type(stored_logic) is int and stored_logic == logic
 
     runtime = TavernRuntime(reopened)
     sequence = (0.1, 0.9)
@@ -3955,53 +4055,11 @@ async def test_lore_runtime_fallback_reimport_and_all_preserves_probability_draw
         draws["index"] = 0
 
     monkeypatch.setattr(random.Random, "random", sequenced_random)
-    suffix = "| selective-logic=all | position=before_char"
+    suffix = f"| selective-logic={logic_label} | position=before_char"
     session = reopened.get_active_session(session_key)
     assert session is not None
     from plugins.hermes_tavern.runtime_prompt_modules import session_lore_modules
 
-    cases = (
-        (
-            "moon night",
-            0,
-            "Lorebook test: 0 matched, 2 excluded",
-            (
-                "  - First: secondary key filter miss (all) | selective-logic=all | position=before_char",
-                "  - Second: secondary key filter miss (all) | selective-logic=all | position=before_char",
-            ),
-            [],
-        ),
-        (
-            "moon night star",
-            1,
-            "Lorebook test: 1 matched, 1 excluded",
-            (
-                "  + Second: key match: moon | selective-logic=all | position=before_char",
-                "  - First: secondary key filter miss (all) | selective-logic=all | position=before_char",
-            ),
-            [("lore:Second", "The moon marks the star.")],
-        ),
-        (
-            "moon night sky",
-            1,
-            "Lorebook test: 1 matched, 1 excluded",
-            (
-                "  + First: key match: moon | selective-logic=all | position=before_char",
-                "  - Second: secondary key filter miss (all) | selective-logic=all | position=before_char",
-            ),
-            [("lore:First", "The moon lights the sky.")],
-        ),
-        (
-            "moon night sky star",
-            2,
-            "Lorebook test: 1 matched, 1 excluded",
-            (
-                "  + First: key match: moon | selective-logic=all | position=before_char",
-                "  - Second: probability miss (0.5) | selective-logic=all | position=before_char",
-            ),
-            [("lore:First", "The moon lights the sky.")],
-        ),
-    )
     for message, expected_draws, total, expected_lines, expected_modules in cases:
         reset_draws()
         tested = await runtime.handle_command(
@@ -4009,13 +4067,14 @@ async def test_lore_runtime_fallback_reimport_and_all_preserves_probability_draw
         )
         lines = tested.splitlines()
         assert total in lines[0]
-        for expected in expected_lines:
-            assert expected in lines
-        assert all(
-            suffix in line
+        actual = sorted(
+            line.strip()
             for line in lines
             if line.startswith("  + ") or line.startswith("  - ")
         )
+        assert actual == sorted(line.strip() for line in expected_lines)
+        assert len(actual) == len(expected_lines)
+        assert all(suffix in line for line in actual)
         if expected_draws < 2:
             assert "probability miss" not in tested
         assert draws["count"] == expected_draws
