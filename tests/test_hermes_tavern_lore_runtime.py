@@ -4206,10 +4206,12 @@ async def test_lore_runtime_fallback_reimport_disabled_entry_skips_probability_d
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
-    ("draw", "header", "expected_lines", "expected_modules"),
+    ("message", "draw", "expected_draws", "header", "expected_lines", "expected_modules"),
     [
         (
+            "moon",
             0.1,
+            1,
             "Lorebook test: 1 matched, 1 excluded",
             [
                 "  + Eligible: key match: moon | position=before_char",
@@ -4218,7 +4220,9 @@ async def test_lore_runtime_fallback_reimport_disabled_entry_skips_probability_d
             [("lore:Eligible", "Eligible lore.")],
         ),
         (
+            "moon",
             0.9,
+            1,
             "Lorebook test: 0 matched, 2 excluded",
             [
                 "  - Miss: no primary key match | position=before_char",
@@ -4226,11 +4230,22 @@ async def test_lore_runtime_fallback_reimport_disabled_entry_skips_probability_d
             ],
             [],
         ),
+        (
+            "stars",
+            0.1,
+            0,
+            "Lorebook test: 0 matched, 2 excluded",
+            [
+                "  - Miss: no primary key match | position=before_char",
+                "  - Eligible: no primary key match | position=before_char",
+            ],
+            [],
+        ),
     ],
-    ids=["hit", "miss"],
+    ids=["hit", "miss", "all-primary-miss"],
 )
 async def test_lore_runtime_fallback_reimport_primary_miss_skips_probability_draw(
-    tmp_path, monkeypatch, draw, header, expected_lines, expected_modules,
+    tmp_path, monkeypatch, message, draw, expected_draws, header, expected_lines, expected_modules,
 ):
     monkeypatch.setenv("HERMES_HOME", str(tmp_path / "hermes_home"))
     session_key = "telegram:chat:chat-1:thread:main:user:user-1"
@@ -4307,7 +4322,7 @@ async def test_lore_runtime_fallback_reimport_primary_miss_skips_probability_dra
     draws = {"count": 0}
 
     def single_draw(_self):
-        if draws["count"] >= 1:
+        if draws["count"] >= expected_draws:
             raise AssertionError("unexpected probability draw")
         draws["count"] += 1
         return draw
@@ -4322,7 +4337,7 @@ async def test_lore_runtime_fallback_reimport_primary_miss_skips_probability_dra
 
     reset_draws()
     tested = await runtime.handle_command(
-        RPCommand("lore", ["test", "moon"], "/rp lore test moon"), event,
+        RPCommand("lore", ["test", message], f"/rp lore test {message}"), event,
     )
     lines = tested.splitlines()
     assert header in lines[0]
@@ -4332,12 +4347,12 @@ async def test_lore_runtime_fallback_reimport_primary_miss_skips_probability_dra
         if line.startswith("  + ") or line.startswith("  - ")
     ]
     assert actual == expected_lines
-    assert draws["count"] == 1
+    assert draws["count"] == expected_draws
 
     reset_draws()
-    modules = session_lore_modules(runtime, session, "moon", [])
+    modules = session_lore_modules(runtime, session, message, [])
     assert [(module.name, module.content) for module in modules] == expected_modules
-    assert draws["count"] == 1
+    assert draws["count"] == expected_draws
 
 
 @pytest.mark.asyncio
