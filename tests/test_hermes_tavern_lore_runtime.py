@@ -4285,10 +4285,21 @@ async def test_lore_runtime_fallback_reimport_disabled_entry_skips_probability_d
             ],
             [("lore:Eligible", "Eligible lore.")],
         ),
+        (
+            "moon sun",
+            (0.5, 0.5),
+            2,
+            "Lorebook test: 2 matched, 0 excluded",
+            [
+                "  + Miss: key match: sun | position=before_char",
+                "  + Eligible: key match: moon | position=before_char",
+            ],
+            [("lore:Miss", "Miss lore."), ("lore:Eligible", "Eligible lore.")],
+        ),
     ],
     ids=[
         "hit", "miss", "all-primary-miss", "sun-hit", "sun-miss",
-        "both-first-hit", "both-second-hit",
+        "both-first-hit", "both-second-hit", "both-hit-at-threshold",
     ],
 )
 async def test_lore_runtime_fallback_reimport_primary_miss_skips_probability_draw(
