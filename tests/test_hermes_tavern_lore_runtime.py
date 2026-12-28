@@ -4206,11 +4206,11 @@ async def test_lore_runtime_fallback_reimport_disabled_entry_skips_probability_d
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
-    ("message", "draw", "expected_draws", "header", "expected_lines", "expected_modules"),
+    ("message", "draws", "expected_draws", "header", "expected_lines", "expected_modules"),
     [
         (
             "moon",
-            0.1,
+            (0.1,),
             1,
             "Lorebook test: 1 matched, 1 excluded",
             [
@@ -4221,7 +4221,7 @@ async def test_lore_runtime_fallback_reimport_disabled_entry_skips_probability_d
         ),
         (
             "moon",
-            0.9,
+            (0.9,),
             1,
             "Lorebook test: 0 matched, 2 excluded",
             [
@@ -4232,7 +4232,7 @@ async def test_lore_runtime_fallback_reimport_disabled_entry_skips_probability_d
         ),
         (
             "stars",
-            0.1,
+            (),
             0,
             "Lorebook test: 0 matched, 2 excluded",
             [
@@ -4243,7 +4243,7 @@ async def test_lore_runtime_fallback_reimport_disabled_entry_skips_probability_d
         ),
         (
             "sun",
-            0.1,
+            (0.1,),
             1,
             "Lorebook test: 1 matched, 1 excluded",
             [
@@ -4254,7 +4254,7 @@ async def test_lore_runtime_fallback_reimport_disabled_entry_skips_probability_d
         ),
         (
             "sun",
-            0.9,
+            (0.9,),
             1,
             "Lorebook test: 0 matched, 2 excluded",
             [
@@ -4263,11 +4263,36 @@ async def test_lore_runtime_fallback_reimport_disabled_entry_skips_probability_d
             ],
             [],
         ),
+        (
+            "moon sun",
+            (0.1, 0.9),
+            2,
+            "Lorebook test: 1 matched, 1 excluded",
+            [
+                "  + Miss: key match: sun | position=before_char",
+                "  - Eligible: probability miss (0.5) | position=before_char",
+            ],
+            [("lore:Miss", "Miss lore.")],
+        ),
+        (
+            "moon sun",
+            (0.9, 0.1),
+            2,
+            "Lorebook test: 1 matched, 1 excluded",
+            [
+                "  + Eligible: key match: moon | position=before_char",
+                "  - Miss: probability miss (0.5) | position=before_char",
+            ],
+            [("lore:Eligible", "Eligible lore.")],
+        ),
     ],
-    ids=["hit", "miss", "all-primary-miss", "sun-hit", "sun-miss"],
+    ids=[
+        "hit", "miss", "all-primary-miss", "sun-hit", "sun-miss",
+        "both-first-hit", "both-second-hit",
+    ],
 )
 async def test_lore_runtime_fallback_reimport_primary_miss_skips_probability_draw(
-    tmp_path, monkeypatch, message, draw, expected_draws, header, expected_lines, expected_modules,
+    tmp_path, monkeypatch, message, draws, expected_draws, header, expected_lines, expected_modules,
 ):
     monkeypatch.setenv("HERMES_HOME", str(tmp_path / "hermes_home"))
     session_key = "telegram:chat:chat-1:thread:main:user:user-1"
@@ -4341,18 +4366,21 @@ async def test_lore_runtime_fallback_reimport_primary_miss_skips_probability_dra
     assert ordered[0]["priority"] == ordered[1]["priority"]
 
     runtime = TavernRuntime(reopened)
-    draws = {"count": 0}
+    draw_state = {"count": 0, "index": 0}
 
-    def single_draw(_self):
-        if draws["count"] >= expected_draws:
+    def sequenced_draw(_self):
+        if draw_state["index"] >= expected_draws or draw_state["index"] >= len(draws):
             raise AssertionError("unexpected probability draw")
-        draws["count"] += 1
-        return draw
+        value = draws[draw_state["index"]]
+        draw_state["index"] += 1
+        draw_state["count"] += 1
+        return value
 
     def reset_draws():
-        draws["count"] = 0
+        draw_state["count"] = 0
+        draw_state["index"] = 0
 
-    monkeypatch.setattr(random.Random, "random", single_draw)
+    monkeypatch.setattr(random.Random, "random", sequenced_draw)
     session = reopened.get_active_session(session_key)
     assert session is not None
     from plugins.hermes_tavern.runtime_prompt_modules import session_lore_modules
@@ -4369,12 +4397,12 @@ async def test_lore_runtime_fallback_reimport_primary_miss_skips_probability_dra
         if line.startswith("  + ") or line.startswith("  - ")
     ]
     assert actual == expected_lines
-    assert draws["count"] == expected_draws
+    assert draw_state["count"] == expected_draws
 
     reset_draws()
     modules = session_lore_modules(runtime, session, message, [])
     assert [(module.name, module.content) for module in modules] == expected_modules
-    assert draws["count"] == expected_draws
+    assert draw_state["count"] == expected_draws
 
 
 @pytest.mark.asyncio
