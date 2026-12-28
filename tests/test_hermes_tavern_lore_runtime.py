@@ -4241,8 +4241,30 @@ async def test_lore_runtime_fallback_reimport_disabled_entry_skips_probability_d
             ],
             [],
         ),
+        (
+            "sun",
+            0.1,
+            1,
+            "Lorebook test: 1 matched, 1 excluded",
+            [
+                "  + Miss: key match: sun | position=before_char",
+                "  - Eligible: no primary key match | position=before_char",
+            ],
+            [("lore:Miss", "Miss lore.")],
+        ),
+        (
+            "sun",
+            0.9,
+            1,
+            "Lorebook test: 0 matched, 2 excluded",
+            [
+                "  - Miss: probability miss (0.5) | position=before_char",
+                "  - Eligible: no primary key match | position=before_char",
+            ],
+            [],
+        ),
     ],
-    ids=["hit", "miss", "all-primary-miss"],
+    ids=["hit", "miss", "all-primary-miss", "sun-hit", "sun-miss"],
 )
 async def test_lore_runtime_fallback_reimport_primary_miss_skips_probability_draw(
     tmp_path, monkeypatch, message, draw, expected_draws, header, expected_lines, expected_modules,
