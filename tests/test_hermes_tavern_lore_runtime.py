@@ -4560,39 +4560,122 @@ async def test_lore_runtime_fallback_reimport_rejected_regex_skips_probability_d
 
 
 @pytest.mark.asyncio
-async def test_lore_runtime_fallback_reimport_disabled_first_skips_probability_draw(
-    tmp_path, monkeypatch,
+@pytest.mark.parametrize(
+    (
+        "slug",
+        "lorebook_name",
+        "entries",
+        "message",
+        "expected_titles",
+        "expected_contents",
+        "expected_secondary_keys",
+        "expected_enabled",
+        "expected_stored_enabled",
+        "expected_source_logic",
+        "expected_export_logic",
+        "expected_diagnostics",
+    ),
+    [
+        (
+            "disabled-first",
+            "Fallback Disabled First Draw",
+            (
+                ImportedLorebookEntry(
+                    id="disabled", title="Disabled", content="Disabled lore.", keys=("moon",),
+                    enabled=False, regex=False, probability=0.5, insertion_order=10,
+                ),
+                ImportedLorebookEntry(
+                    id="eligible", title="Eligible", content="Eligible lore.", keys=("moon",),
+                    enabled=True, regex=False, probability=0.5, insertion_order=20,
+                ),
+            ),
+            "moon",
+            ["Disabled", "Eligible"],
+            ["Disabled lore.", "Eligible lore."],
+            [[], []],
+            [False, True],
+            [0, 1],
+            [None, None],
+            [0, 0],
+            [
+                "  + Eligible: key match: moon | position=before_char",
+                "  - Disabled: disabled | position=before_char",
+            ],
+        ),
+        (
+            "and-all-missing-secondary",
+            "Fallback And All Missing Secondary Draw",
+            (
+                ImportedLorebookEntry(
+                    id="rejected", title="Rejected", content="Rejected lore.", keys=("moon",),
+                    secondary_keys=("night", "sky"), enabled=True, regex=False,
+                    probability=0.5, insertion_order=10, raw={"selectiveLogic": 3},
+                ),
+                ImportedLorebookEntry(
+                    id="eligible", title="Eligible", content="Eligible lore.", keys=("moon",),
+                    enabled=True, regex=False, probability=0.5, insertion_order=20,
+                ),
+            ),
+            "moon night",
+            ["Rejected", "Eligible"],
+            ["Rejected lore.", "Eligible lore."],
+            [["night", "sky"], []],
+            [True, True],
+            [1, 1],
+            [3, None],
+            [3, 0],
+            [
+                "  + Eligible: key match: moon | position=before_char",
+                "  - Rejected: secondary key filter miss (all) | selective-logic=all | position=before_char",
+            ],
+        ),
+    ],
+    ids=["disabled-first", "and-all-missing-secondary"],
+)
+async def test_lore_runtime_fallback_reimport_skips_probability_draw(
+    tmp_path,
+    monkeypatch,
+    slug,
+    lorebook_name,
+    entries,
+    message,
+    expected_titles,
+    expected_contents,
+    expected_secondary_keys,
+    expected_enabled,
+    expected_stored_enabled,
+    expected_source_logic,
+    expected_export_logic,
+    expected_diagnostics,
 ):
     monkeypatch.setenv("HERMES_HOME", str(tmp_path / "hermes_home"))
     session_key = "telegram:chat:chat-1:thread:main:user:user-1"
-    store = TavernStore(tmp_path / "fallback-disabled-first-draw.sqlite3")
+    store = TavernStore(tmp_path / f"fallback-{slug}-draw.sqlite3")
     store.start_session(session_key)
     lorebook_id = store.save_lorebook(ImportedLorebook(
-        name="Fallback Disabled First Draw",
+        name=lorebook_name,
         source="test",
         raw=["legacy"],
-        entries=(
-            ImportedLorebookEntry(
-                id="disabled", title="Disabled", content="Disabled lore.", keys=("moon",),
-                enabled=False, regex=False, probability=0.5, insertion_order=10,
-            ),
-            ImportedLorebookEntry(
-                id="eligible", title="Eligible", content="Eligible lore.", keys=("moon",),
-                enabled=True, regex=False, probability=0.5, insertion_order=20,
-            ),
-        ),
+        entries=entries,
     ))
     lorebook_before = deepcopy(store.get_lorebook(lorebook_id))
     entries_before = deepcopy(store.list_lorebook_entries(lorebook_id))
     assert len(entries_before) == 2
-    assert [entry["title"] for entry in entries_before] == ["Disabled", "Eligible"]
-    assert [entry["content"] for entry in entries_before] == ["Disabled lore.", "Eligible lore."]
+    assert [entry["title"] for entry in entries_before] == expected_titles
+    assert [entry["content"] for entry in entries_before] == expected_contents
     assert [json.loads(entry["keys_json"]) for entry in entries_before] == [["moon"], ["moon"]]
+    assert [json.loads(entry["secondary_keys_json"]) for entry in entries_before] == expected_secondary_keys
     assert [entry["regex"] for entry in entries_before] == [0, 0]
-    assert [entry["enabled"] for entry in entries_before] == [0, 1]
+    assert [entry["enabled"] for entry in entries_before] == expected_stored_enabled
     assert [entry["insertion_order"] for entry in entries_before] == [10, 20]
     assert [entry["probability"] for entry in entries_before] == [0.5, 0.5]
     assert entries_before[0]["priority"] == entries_before[1]["priority"]
+    for entry, expected_logic in zip(entries_before, expected_source_logic):
+        raw = json.loads(entry["raw_json"])
+        if expected_logic is None:
+            assert "selectiveLogic" not in raw
+        else:
+            assert type(raw["selectiveLogic"]) is int and raw["selectiveLogic"] == expected_logic
     source_snapshot = _canonical_json({
         "lorebook": lorebook_before,
         "entries": entries_before,
@@ -4604,14 +4687,18 @@ async def test_lore_runtime_fallback_reimport_disabled_first_skips_probability_d
     export_path = _extract_export_path(exported)
     payload = json.loads(export_path.read_text(encoding="utf-8"))
     assert len(payload["entries"]) == 2
-    assert [entry["title"] for entry in payload["entries"]] == ["Disabled", "Eligible"]
-    assert [entry["content"] for entry in payload["entries"]] == ["Disabled lore.", "Eligible lore."]
+    assert [entry["title"] for entry in payload["entries"]] == expected_titles
+    assert [entry["content"] for entry in payload["entries"]] == expected_contents
     assert [entry["keys"] for entry in payload["entries"]] == [["moon"], ["moon"]]
+    assert [entry["secondary_keys"] for entry in payload["entries"]] == expected_secondary_keys
     assert [entry["regex"] for entry in payload["entries"]] == [False, False]
-    assert [entry["enabled"] for entry in payload["entries"]] == [False, True]
+    assert [entry["enabled"] for entry in payload["entries"]] == expected_enabled
     assert [entry["insertion_order"] for entry in payload["entries"]] == [10, 20]
     assert [entry["probability"] for entry in payload["entries"]] == [0.5, 0.5]
     assert payload["entries"][0]["priority"] == payload["entries"][1]["priority"]
+    for entry, expected_logic in zip(payload["entries"], expected_export_logic):
+        exported_logic = entry["selectiveLogic"]
+        assert type(exported_logic) is int and exported_logic == expected_logic
     assert deepcopy(store.get_lorebook(lorebook_id)) == lorebook_before
     assert deepcopy(store.list_lorebook_entries(lorebook_id)) == entries_before
     assert _canonical_json({
@@ -4619,7 +4706,7 @@ async def test_lore_runtime_fallback_reimport_disabled_first_skips_probability_d
         "entries": store.list_lorebook_entries(lorebook_id),
     }) == source_snapshot
 
-    db_path = tmp_path / "reimport-disabled-first-draw.sqlite3"
+    db_path = tmp_path / f"reimport-{slug}-draw.sqlite3"
     fresh = TavernStore(db_path)
     fresh.start_session(session_key)
     runtime = TavernRuntime(fresh)
@@ -4629,27 +4716,31 @@ async def test_lore_runtime_fallback_reimport_disabled_first_skips_probability_d
     )
     bound = await runtime.handle_command(
         RPCommand(
-            "lore", ["use", "Fallback Disabled First Draw"],
-            "/rp lore use Fallback Disabled First Draw",
+            "lore", ["use", lorebook_name],
+            f"/rp lore use {lorebook_name}",
         ),
         event,
     )
-    assert "Imported ST lorebook: Fallback Disabled First Draw" in imported
+    assert f"Imported ST lorebook: {lorebook_name}" in imported
     assert "lorebook bound" in bound
 
     reopened = TavernStore(db_path)
-    book = reopened.get_lorebook("Fallback Disabled First Draw")
+    book = reopened.get_lorebook(lorebook_name)
     assert book is not None
     ordered = reopened.list_lorebook_entries(book["id"])
     assert len(ordered) == 2
-    assert [entry["title"] for entry in ordered] == ["Disabled", "Eligible"]
-    assert [entry["content"] for entry in ordered] == ["Disabled lore.", "Eligible lore."]
+    assert [entry["title"] for entry in ordered] == expected_titles
+    assert [entry["content"] for entry in ordered] == expected_contents
     assert [json.loads(entry["keys_json"]) for entry in ordered] == [["moon"], ["moon"]]
+    assert [json.loads(entry["secondary_keys_json"]) for entry in ordered] == expected_secondary_keys
     assert [entry["regex"] for entry in ordered] == [0, 0]
-    assert [entry["enabled"] for entry in ordered] == [0, 1]
+    assert [entry["enabled"] for entry in ordered] == expected_stored_enabled
     assert [entry["insertion_order"] for entry in ordered] == [10, 20]
     assert [entry["probability"] for entry in ordered] == [0.5, 0.5]
     assert ordered[0]["priority"] == ordered[1]["priority"]
+    for entry, expected_logic in zip(ordered, expected_export_logic):
+        stored_logic = json.loads(entry["raw_json"])["selectiveLogic"]
+        assert type(stored_logic) is int and stored_logic == expected_logic
     reopened_snapshot = _canonical_json({
         "lorebook": book,
         "entries": ordered,
@@ -4675,7 +4766,7 @@ async def test_lore_runtime_fallback_reimport_disabled_first_skips_probability_d
 
     reset_draws()
     tested = await runtime.handle_command(
-        RPCommand("lore", ["test", "moon"], "/rp lore test moon"), event,
+        RPCommand("lore", ["test", *message.split()], f"/rp lore test {message}"), event,
     )
     lines = tested.splitlines()
     assert "Lorebook test: 1 matched, 1 excluded" in lines[0]
@@ -4684,10 +4775,8 @@ async def test_lore_runtime_fallback_reimport_disabled_first_skips_probability_d
         for line in lines
         if line.startswith("  + ") or line.startswith("  - ")
     ]
-    assert actual == [
-        "  + Eligible: key match: moon | position=before_char",
-        "  - Disabled: disabled | position=before_char",
-    ]
+    assert actual == expected_diagnostics
+    assert "probability miss" not in tested
     assert draw_state["count"] == 1
     assert _canonical_json({
         "lorebook": reopened.get_lorebook(book["id"]),
@@ -4695,7 +4784,7 @@ async def test_lore_runtime_fallback_reimport_disabled_first_skips_probability_d
     }) == reopened_snapshot
 
     reset_draws()
-    modules = session_lore_modules(runtime, session, "moon", [])
+    modules = session_lore_modules(runtime, session, message, [])
     assert [(module.name, module.content) for module in modules] == [
         ("lore:Eligible", "Eligible lore."),
     ]
