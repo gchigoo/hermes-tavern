@@ -4629,8 +4629,35 @@ async def test_lore_runtime_fallback_reimport_rejected_regex_skips_probability_d
                 "  - Rejected: secondary key filter miss (all) | selective-logic=all | position=before_char",
             ],
         ),
+        (
+            "not-any-secondary-hit",
+            "Fallback Not Any Secondary Hit Draw",
+            (
+                ImportedLorebookEntry(
+                    id="rejected", title="Rejected", content="Rejected lore.", keys=("moon",),
+                    secondary_keys=("night", "sky"), enabled=True, regex=False,
+                    probability=0.5, insertion_order=10, raw={"selectiveLogic": 2},
+                ),
+                ImportedLorebookEntry(
+                    id="eligible", title="Eligible", content="Eligible lore.", keys=("moon",),
+                    enabled=True, regex=False, probability=0.5, insertion_order=20,
+                ),
+            ),
+            "moon night",
+            ["Rejected", "Eligible"],
+            ["Rejected lore.", "Eligible lore."],
+            [["night", "sky"], []],
+            [True, True],
+            [1, 1],
+            [2, None],
+            [2, 0],
+            [
+                "  + Eligible: key match: moon | position=before_char",
+                "  - Rejected: secondary key filter miss (not any) | selective-logic=not-any | position=before_char",
+            ],
+        ),
     ],
-    ids=["disabled-first", "and-all-missing-secondary"],
+    ids=["disabled-first", "and-all-missing-secondary", "not-any-secondary-hit"],
 )
 async def test_lore_runtime_fallback_reimport_skips_probability_draw(
     tmp_path,
