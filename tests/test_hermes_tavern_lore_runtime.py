@@ -4429,6 +4429,137 @@ async def test_lore_runtime_fallback_reimport_primary_miss_skips_probability_dra
 
 
 @pytest.mark.asyncio
+async def test_lore_runtime_fallback_reimport_rejected_regex_skips_probability_draw(
+    tmp_path, monkeypatch,
+):
+    monkeypatch.setenv("HERMES_HOME", str(tmp_path / "hermes_home"))
+    session_key = "telegram:chat:chat-1:thread:main:user:user-1"
+    store = TavernStore(tmp_path / "fallback-rejected-regex-draw.sqlite3")
+    store.start_session(session_key)
+    lorebook_id = store.save_lorebook(ImportedLorebook(
+        name="Fallback Rejected Regex Draw",
+        source="test",
+        raw=["legacy"],
+        entries=(
+            ImportedLorebookEntry(
+                id="rejected", title="Rejected", content="Rejected lore.", keys=("(a+)+",),
+                regex=True, probability=0.5, insertion_order=10,
+            ),
+            ImportedLorebookEntry(
+                id="eligible", title="Eligible", content="Eligible lore.", keys=("moon",),
+                regex=False, probability=0.5, insertion_order=20,
+            ),
+        ),
+    ))
+    lorebook_before = deepcopy(store.get_lorebook(lorebook_id))
+    entries_before = deepcopy(store.list_lorebook_entries(lorebook_id))
+    assert len(entries_before) == 2
+    assert [entry["title"] for entry in entries_before] == ["Rejected", "Eligible"]
+    assert [json.loads(entry["keys_json"]) for entry in entries_before] == [["(a+)+"], ["moon"]]
+    assert [entry["regex"] for entry in entries_before] == [1, 0]
+    assert [entry["insertion_order"] for entry in entries_before] == [10, 20]
+    assert [entry["probability"] for entry in entries_before] == [0.5, 0.5]
+    assert [entry["enabled"] for entry in entries_before] == [1, 1]
+    assert entries_before[0]["priority"] == entries_before[1]["priority"]
+    source_snapshot = _canonical_json({
+        "lorebook": lorebook_before,
+        "entries": entries_before,
+    })
+
+    exported = await TavernRuntime(store).handle_command(
+        RPCommand("lore", ["export", lorebook_id], f"/rp lore export {lorebook_id}"), Event(),
+    )
+    export_path = _extract_export_path(exported)
+    payload = json.loads(export_path.read_text(encoding="utf-8"))
+    assert len(payload["entries"]) == 2
+    assert [entry["title"] for entry in payload["entries"]] == ["Rejected", "Eligible"]
+    assert [entry["keys"] for entry in payload["entries"]] == [["(a+)+"], ["moon"]]
+    assert [entry["regex"] for entry in payload["entries"]] == [True, False]
+    assert [entry["insertion_order"] for entry in payload["entries"]] == [10, 20]
+    assert [entry["probability"] for entry in payload["entries"]] == [0.5, 0.5]
+    assert [entry["enabled"] for entry in payload["entries"]] == [True, True]
+    assert payload["entries"][0]["priority"] == payload["entries"][1]["priority"]
+    assert deepcopy(store.get_lorebook(lorebook_id)) == lorebook_before
+    assert deepcopy(store.list_lorebook_entries(lorebook_id)) == entries_before
+    assert _canonical_json({
+        "lorebook": store.get_lorebook(lorebook_id),
+        "entries": store.list_lorebook_entries(lorebook_id),
+    }) == source_snapshot
+
+    db_path = tmp_path / "reimport-rejected-regex-draw.sqlite3"
+    fresh = TavernStore(db_path)
+    fresh.start_session(session_key)
+    runtime = TavernRuntime(fresh)
+    event = Event()
+    imported = await runtime.handle_command(
+        RPCommand("lore", ["import", str(export_path)], "/rp lore import"), event,
+    )
+    bound = await runtime.handle_command(
+        RPCommand(
+            "lore", ["use", "Fallback Rejected Regex Draw"],
+            "/rp lore use Fallback Rejected Regex Draw",
+        ),
+        event,
+    )
+    assert "Imported ST lorebook: Fallback Rejected Regex Draw" in imported
+    assert "lorebook bound" in bound
+
+    reopened = TavernStore(db_path)
+    book = reopened.get_lorebook("Fallback Rejected Regex Draw")
+    assert book is not None
+    ordered = reopened.list_lorebook_entries(book["id"])
+    assert len(ordered) == 2
+    assert [entry["title"] for entry in ordered] == ["Rejected", "Eligible"]
+    assert [json.loads(entry["keys_json"]) for entry in ordered] == [["(a+)+"], ["moon"]]
+    assert [entry["regex"] for entry in ordered] == [1, 0]
+    assert [entry["insertion_order"] for entry in ordered] == [10, 20]
+    assert [entry["probability"] for entry in ordered] == [0.5, 0.5]
+    assert [entry["enabled"] for entry in ordered] == [1, 1]
+    assert ordered[0]["priority"] == ordered[1]["priority"]
+
+    runtime = TavernRuntime(reopened)
+    draw_state = {"count": 0}
+
+    def single_draw(_self):
+        if draw_state["count"] >= 1:
+            raise AssertionError("unexpected probability draw")
+        draw_state["count"] += 1
+        return 0.1
+
+    def reset_draws():
+        draw_state["count"] = 0
+
+    monkeypatch.setattr(random.Random, "random", single_draw)
+    session = reopened.get_active_session(session_key)
+    assert session is not None
+    from plugins.hermes_tavern.runtime_prompt_modules import session_lore_modules
+
+    reset_draws()
+    tested = await runtime.handle_command(
+        RPCommand("lore", ["test", "aaa moon"], "/rp lore test aaa moon"), event,
+    )
+    lines = tested.splitlines()
+    assert "Lorebook test: 1 matched, 1 excluded" in lines[0]
+    actual = [
+        line
+        for line in lines
+        if line.startswith("  + ") or line.startswith("  - ")
+    ]
+    assert actual == [
+        "  + Eligible: key match: moon | position=before_char",
+        "  - Rejected: regex rejected: nested quantifier | position=before_char",
+    ]
+    assert draw_state["count"] == 1
+
+    reset_draws()
+    modules = session_lore_modules(runtime, session, "aaa moon", [])
+    assert [(module.name, module.content) for module in modules] == [
+        ("lore:Eligible", "Eligible lore."),
+    ]
+    assert draw_state["count"] == 1
+
+
+@pytest.mark.asyncio
 async def test_lore_runtime_fallback_round_trips_disabled_probability(tmp_path, monkeypatch):
     monkeypatch.setenv("HERMES_HOME", str(tmp_path / "hermes_home"))
     store = TavernStore(tmp_path / "rolls.sqlite3")
