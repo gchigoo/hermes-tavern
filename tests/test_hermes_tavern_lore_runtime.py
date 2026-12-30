@@ -4772,6 +4772,43 @@ async def test_lore_runtime_fallback_reimport_rejected_regex_skips_probability_d
                 "debug: /rp lore debug",
             ],
         ),
+        (
+            "not-all-secondary-partial",
+            "Fallback Not All Secondary Partial Draw",
+            (
+                ImportedLorebookEntry(
+                    id="chance", title="Chance", content="Chance lore.", keys=("moon",),
+                    secondary_keys=("night", "sky"), enabled=True, regex=False,
+                    probability=0.5, insertion_order=10, raw={"selectiveLogic": 1},
+                ),
+                ImportedLorebookEntry(
+                    id="eligible", title="Eligible", content="Eligible lore.", keys=("moon",),
+                    enabled=True, regex=False, probability=0.5, insertion_order=20,
+                ),
+            ),
+            "moon night",
+            ["Chance", "Eligible"],
+            ["Chance lore.", "Eligible lore."],
+            [["night", "sky"], []],
+            [True, True],
+            [1, 1],
+            [1, None],
+            [1, 0],
+            [
+                "  + Eligible: key match: moon | position=before_char",
+                "  - Chance: probability miss (0.5) | selective-logic=not-all | position=before_char",
+            ],
+            [0.9, 0.1],
+            False,
+            [
+                "Lorebook test: 1 matched, 1 excluded, tokens: 3",
+                "matched:",
+                "  + Eligible: key match: moon | position=before_char",
+                "excluded sample:",
+                "  - Chance: probability miss (0.5) | selective-logic=not-all | position=before_char",
+                "debug: /rp lore debug",
+            ],
+        ),
     ],
     ids=[
         "disabled-first",
@@ -4780,6 +4817,7 @@ async def test_lore_runtime_fallback_reimport_rejected_regex_skips_probability_d
         "and-any-secondary-miss",
         "and-any-secondary-hit",
         "not-any-secondary-miss",
+        "not-all-secondary-partial",
     ],
 )
 async def test_lore_runtime_fallback_reimport_skips_probability_draw(
