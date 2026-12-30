@@ -4574,6 +4574,9 @@ async def test_lore_runtime_fallback_reimport_rejected_regex_skips_probability_d
         "expected_source_logic",
         "expected_export_logic",
         "expected_diagnostics",
+        "draws",
+        "expect_probability_absent",
+        "expected_output",
     ),
     [
         (
@@ -4601,6 +4604,9 @@ async def test_lore_runtime_fallback_reimport_rejected_regex_skips_probability_d
                 "  + Eligible: key match: moon | position=before_char",
                 "  - Disabled: disabled | position=before_char",
             ],
+            [0.1],
+            True,
+            None,
         ),
         (
             "and-all-missing-secondary",
@@ -4628,6 +4634,9 @@ async def test_lore_runtime_fallback_reimport_rejected_regex_skips_probability_d
                 "  + Eligible: key match: moon | position=before_char",
                 "  - Rejected: secondary key filter miss (all) | selective-logic=all | position=before_char",
             ],
+            [0.1],
+            True,
+            None,
         ),
         (
             "not-any-secondary-hit",
@@ -4655,6 +4664,9 @@ async def test_lore_runtime_fallback_reimport_rejected_regex_skips_probability_d
                 "  + Eligible: key match: moon | position=before_char",
                 "  - Rejected: secondary key filter miss (not any) | selective-logic=not-any | position=before_char",
             ],
+            [0.1],
+            True,
+            None,
         ),
         (
             "and-any-secondary-miss",
@@ -4682,9 +4694,55 @@ async def test_lore_runtime_fallback_reimport_rejected_regex_skips_probability_d
                 "  + Eligible: key match: moon | position=before_char",
                 "  - Rejected: secondary key filter miss | selective-logic=any | position=before_char",
             ],
+            [0.1],
+            True,
+            None,
+        ),
+        (
+            "and-any-secondary-hit",
+            "Fallback And Any Secondary Hit Draw",
+            (
+                ImportedLorebookEntry(
+                    id="chance", title="Chance", content="Chance lore.", keys=("moon",),
+                    secondary_keys=("night", "sky"), enabled=True, regex=False,
+                    probability=0.5, insertion_order=10, raw={"selectiveLogic": 0},
+                ),
+                ImportedLorebookEntry(
+                    id="eligible", title="Eligible", content="Eligible lore.", keys=("moon",),
+                    enabled=True, regex=False, probability=0.5, insertion_order=20,
+                ),
+            ),
+            "moon night",
+            ["Chance", "Eligible"],
+            ["Chance lore.", "Eligible lore."],
+            [["night", "sky"], []],
+            [True, True],
+            [1, 1],
+            [0, None],
+            [0, 0],
+            [
+                "  + Eligible: key match: moon | position=before_char",
+                "  - Chance: probability miss (0.5) | selective-logic=any | position=before_char",
+            ],
+            [0.9, 0.1],
+            False,
+            [
+                "Lorebook test: 1 matched, 1 excluded, tokens: 3",
+                "matched:",
+                "  + Eligible: key match: moon | position=before_char",
+                "excluded sample:",
+                "  - Chance: probability miss (0.5) | selective-logic=any | position=before_char",
+                "debug: /rp lore debug",
+            ],
         ),
     ],
-    ids=["disabled-first", "and-all-missing-secondary", "not-any-secondary-hit", "and-any-secondary-miss"],
+    ids=[
+        "disabled-first",
+        "and-all-missing-secondary",
+        "not-any-secondary-hit",
+        "and-any-secondary-miss",
+        "and-any-secondary-hit",
+    ],
 )
 async def test_lore_runtime_fallback_reimport_skips_probability_draw(
     tmp_path,
@@ -4701,6 +4759,9 @@ async def test_lore_runtime_fallback_reimport_skips_probability_draw(
     expected_source_logic,
     expected_export_logic,
     expected_diagnostics,
+    draws,
+    expect_probability_absent,
+    expected_output,
 ):
     monkeypatch.setenv("HERMES_HOME", str(tmp_path / "hermes_home"))
     session_key = "telegram:chat:chat-1:thread:main:user:user-1"
@@ -4801,18 +4862,19 @@ async def test_lore_runtime_fallback_reimport_skips_probability_draw(
     })
 
     runtime = TavernRuntime(reopened)
-    draw_state = {"count": 0}
+    draw_state = {"consumed": []}
 
-    def single_draw(_self):
-        if draw_state["count"] >= 1:
+    def sequenced_draw(_self):
+        if len(draw_state["consumed"]) >= len(draws):
             raise AssertionError("unexpected probability draw")
-        draw_state["count"] += 1
-        return 0.1
+        value = draws[len(draw_state["consumed"])]
+        draw_state["consumed"].append(value)
+        return value
 
     def reset_draws():
-        draw_state["count"] = 0
+        draw_state["consumed"] = []
 
-    monkeypatch.setattr(random.Random, "random", single_draw)
+    monkeypatch.setattr(random.Random, "random", sequenced_draw)
     session = reopened.get_active_session(session_key)
     assert session is not None
     assert session.get("lorebook_id") == book["id"]
@@ -4823,15 +4885,19 @@ async def test_lore_runtime_fallback_reimport_skips_probability_draw(
         RPCommand("lore", ["test", *message.split()], f"/rp lore test {message}"), event,
     )
     lines = tested.splitlines()
-    assert "Lorebook test: 1 matched, 1 excluded" in lines[0]
+    if expected_output is None:
+        assert "Lorebook test: 1 matched, 1 excluded" in lines[0]
+    else:
+        assert lines == expected_output
     actual = [
         line
         for line in lines
         if line.startswith("  + ") or line.startswith("  - ")
     ]
     assert actual == expected_diagnostics
-    assert "probability miss" not in tested
-    assert draw_state["count"] == 1
+    if expect_probability_absent:
+        assert "probability miss" not in tested
+    assert draw_state["consumed"] == draws
     assert _canonical_json({
         "lorebook": reopened.get_lorebook(book["id"]),
         "entries": reopened.list_lorebook_entries(book["id"]),
@@ -4842,7 +4908,7 @@ async def test_lore_runtime_fallback_reimport_skips_probability_draw(
     assert [(module.name, module.content) for module in modules] == [
         ("lore:Eligible", "Eligible lore."),
     ]
-    assert draw_state["count"] == 1
+    assert draw_state["consumed"] == draws
     assert _canonical_json({
         "lorebook": reopened.get_lorebook(book["id"]),
         "entries": reopened.list_lorebook_entries(book["id"]),
