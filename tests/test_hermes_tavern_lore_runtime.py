@@ -3953,8 +3953,54 @@ async def test_lore_runtime_fallback_reimport_not_all_mismatch_skips_probability
                 ),
             ),
         ),
+        (
+            2,
+            "not-any",
+            (
+                (
+                    "moon night",
+                    0,
+                    "Lorebook test: 0 matched, 2 excluded",
+                    (
+                        "  - First: secondary key filter miss (not any) | selective-logic=not-any | position=before_char",
+                        "  - Second: secondary key filter miss (not any) | selective-logic=not-any | position=before_char",
+                    ),
+                    [],
+                ),
+                (
+                    "moon sky",
+                    1,
+                    "Lorebook test: 1 matched, 1 excluded",
+                    (
+                        "  + Second: key match: moon | selective-logic=not-any | position=before_char",
+                        "  - First: secondary key filter miss (not any) | selective-logic=not-any | position=before_char",
+                    ),
+                    [("lore:Second", "The moon marks the star.")],
+                ),
+                (
+                    "moon star",
+                    1,
+                    "Lorebook test: 1 matched, 1 excluded",
+                    (
+                        "  + First: key match: moon | selective-logic=not-any | position=before_char",
+                        "  - Second: secondary key filter miss (not any) | selective-logic=not-any | position=before_char",
+                    ),
+                    [("lore:First", "The moon lights the sky.")],
+                ),
+                (
+                    "moon",
+                    2,
+                    "Lorebook test: 1 matched, 1 excluded",
+                    (
+                        "  + First: key match: moon | selective-logic=not-any | position=before_char",
+                        "  - Second: probability miss (0.5) | selective-logic=not-any | position=before_char",
+                    ),
+                    [("lore:First", "The moon lights the sky.")],
+                ),
+            ),
+        ),
     ],
-    ids=["and-all", "and-any"],
+    ids=["and-all", "and-any", "not-any"],
 )
 async def test_lore_runtime_fallback_reimport_and_all_preserves_probability_draw_order(
     tmp_path, monkeypatch, logic, logic_label, cases,
@@ -3982,15 +4028,25 @@ async def test_lore_runtime_fallback_reimport_and_all_preserves_probability_draw
     ))
     lorebook_before = deepcopy(store.get_lorebook(lorebook_id))
     entries_before = deepcopy(store.list_lorebook_entries(lorebook_id))
+    assert len(entries_before) == 2
     assert [entry["title"] for entry in entries_before] == ["First", "Second"]
     assert [entry["insertion_order"] for entry in entries_before] == [10, 20]
+    assert [entry["probability"] for entry in entries_before] == [0.5, 0.5]
     assert entries_before[0]["priority"] == entries_before[1]["priority"]
+    for entry in entries_before:
+        stored_logic = json.loads(entry["raw_json"])["selectiveLogic"]
+        assert type(stored_logic) is int and stored_logic == logic
+    source_snapshot = _canonical_json({
+        "lorebook": lorebook_before,
+        "entries": entries_before,
+    })
 
     exported = await TavernRuntime(store).handle_command(
         RPCommand("lore", ["export", lorebook_id], f"/rp lore export {lorebook_id}"), Event(),
     )
     export_path = _extract_export_path(exported)
     payload = json.loads(export_path.read_text(encoding="utf-8"))
+    assert len(payload["entries"]) == 2
     assert [entry["title"] for entry in payload["entries"]] == ["First", "Second"]
     by_title = {entry["title"]: entry for entry in payload["entries"]}
     for title in ("First", "Second"):
@@ -4005,6 +4061,10 @@ async def test_lore_runtime_fallback_reimport_and_all_preserves_probability_draw
     assert by_title["First"]["priority"] == by_title["Second"]["priority"]
     assert deepcopy(store.get_lorebook(lorebook_id)) == lorebook_before
     assert deepcopy(store.list_lorebook_entries(lorebook_id)) == entries_before
+    assert _canonical_json({
+        "lorebook": store.get_lorebook(lorebook_id),
+        "entries": store.list_lorebook_entries(lorebook_id),
+    }) == source_snapshot
 
     db_path = tmp_path / "reimport-and-all-draw-order.sqlite3"
     fresh = TavernStore(db_path)
@@ -4028,6 +4088,7 @@ async def test_lore_runtime_fallback_reimport_and_all_preserves_probability_draw
     book = reopened.get_lorebook("Fallback And All Draw Order")
     assert book is not None
     ordered = reopened.list_lorebook_entries(book["id"])
+    assert len(ordered) == 2
     assert [entry["title"] for entry in ordered] == ["First", "Second"]
     assert [entry["insertion_order"] for entry in ordered] == [10, 20]
     assert ordered[0]["priority"] == ordered[1]["priority"]
@@ -4039,20 +4100,25 @@ async def test_lore_runtime_fallback_reimport_and_all_preserves_probability_draw
     for title in ("First", "Second"):
         stored_logic = json.loads(stored[title]["raw_json"])["selectiveLogic"]
         assert type(stored_logic) is int and stored_logic == logic
+    reopened_snapshot = _canonical_json({
+        "lorebook": book,
+        "entries": ordered,
+    })
 
     runtime = TavernRuntime(reopened)
     sequence = (0.1, 0.9)
-    draws = {"count": 0, "index": 0}
+    draw_state = {"consumed": [], "expected": ()}
 
     def sequenced_random(_self):
-        value = sequence[draws["index"]]
-        draws["index"] += 1
-        draws["count"] += 1
+        if len(draw_state["consumed"]) >= len(draw_state["expected"]):
+            raise AssertionError("unexpected probability draw")
+        value = draw_state["expected"][len(draw_state["consumed"])]
+        draw_state["consumed"].append(value)
         return value
 
-    def reset_draws():
-        draws["count"] = 0
-        draws["index"] = 0
+    def reset_draws(expected_draws):
+        draw_state["consumed"] = []
+        draw_state["expected"] = sequence[:expected_draws]
 
     monkeypatch.setattr(random.Random, "random", sequenced_random)
     suffix = f"| selective-logic={logic_label} | position=before_char"
@@ -4061,28 +4127,37 @@ async def test_lore_runtime_fallback_reimport_and_all_preserves_probability_draw
     from plugins.hermes_tavern.runtime_prompt_modules import session_lore_modules
 
     for message, expected_draws, total, expected_lines, expected_modules in cases:
-        reset_draws()
+        expected_consumed = list(sequence[:expected_draws])
+        reset_draws(expected_draws)
         tested = await runtime.handle_command(
             RPCommand("lore", ["test", *message.split()], f"/rp lore test {message}"), event,
         )
         lines = tested.splitlines()
         assert total in lines[0]
-        actual = sorted(
-            line.strip()
+        actual = [
+            line
             for line in lines
             if line.startswith("  + ") or line.startswith("  - ")
-        )
-        assert actual == sorted(line.strip() for line in expected_lines)
-        assert len(actual) == len(expected_lines)
+        ]
+        assert actual == list(expected_lines)
+        assert all(line.startswith("  + ") or line.startswith("  - ") for line in actual)
         assert all(suffix in line for line in actual)
         if expected_draws < 2:
             assert "probability miss" not in tested
-        assert draws["count"] == expected_draws
+        assert draw_state["consumed"] == expected_consumed
+        assert _canonical_json({
+            "lorebook": reopened.get_lorebook(book["id"]),
+            "entries": reopened.list_lorebook_entries(book["id"]),
+        }) == reopened_snapshot
 
-        reset_draws()
+        reset_draws(expected_draws)
         modules = session_lore_modules(runtime, session, message, [])
         assert [(module.name, module.content) for module in modules] == expected_modules
-        assert draws["count"] == expected_draws
+        assert draw_state["consumed"] == expected_consumed
+        assert _canonical_json({
+            "lorebook": reopened.get_lorebook(book["id"]),
+            "entries": reopened.list_lorebook_entries(book["id"]),
+        }) == reopened_snapshot
 
 
 @pytest.mark.asyncio
