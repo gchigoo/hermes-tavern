@@ -4571,6 +4571,199 @@ async def test_lore_runtime_fallback_reimport_created_at_breaks_probability_draw
 
 
 @pytest.mark.asyncio
+async def test_lore_runtime_fallback_reimport_insertion_order_precedes_created_at_for_probability_draws(
+    tmp_path, monkeypatch,
+):
+    monkeypatch.setenv("HERMES_HOME", str(tmp_path / "hermes_home"))
+    session_key = "telegram:chat:chat-1:thread:main:user:user-1"
+    store = TavernStore(tmp_path / "fallback-insertion-order-draw-order.sqlite3")
+    store.start_session(session_key)
+    lorebook_id = store.save_lorebook(ImportedLorebook(
+        name="Fallback Insertion Order Draw Order",
+        source="test",
+        raw=["legacy"],
+        entries=(
+            ImportedLorebookEntry(
+                id="alpha", title="Alpha", content="Alpha lore.", keys=("moon",),
+                probability=0.5, insertion_order=20, priority=2,
+            ),
+            ImportedLorebookEntry(
+                id="zulu", title="Zulu", content="Zulu lore.", keys=("moon",),
+                probability=0.5, insertion_order=10, priority=2,
+            ),
+        ),
+    ))
+    source_alpha_earlier = {
+        "Alpha": "2026-05-23T00:00:00+00:00",
+        "Zulu": "2026-05-23T00:00:01+00:00",
+    }
+    _set_lorebook_entry_created_at(store, lorebook_id, source_alpha_earlier)
+    store = TavernStore(tmp_path / "fallback-insertion-order-draw-order.sqlite3")
+    lorebook_before = deepcopy(store.get_lorebook(lorebook_id))
+    entries_before = deepcopy(store.list_lorebook_entries(lorebook_id))
+    assert len(entries_before) == 2
+    assert [entry["title"] for entry in entries_before] == ["Zulu", "Alpha"]
+    assert [entry["created_at"] for entry in entries_before] == [
+        source_alpha_earlier["Zulu"],
+        source_alpha_earlier["Alpha"],
+    ]
+    assert [entry["insertion_order"] for entry in entries_before] == [10, 20]
+    assert [entry["priority"] for entry in entries_before] == [2, 2]
+    assert [entry["probability"] for entry in entries_before] == [0.5, 0.5]
+    assert [json.loads(entry["keys_json"]) for entry in entries_before] == [["moon"], ["moon"]]
+    assert entries_before[0]["content"] == "Zulu lore."
+    assert entries_before[1]["content"] == "Alpha lore."
+    source_snapshot = _canonical_json({
+        "lorebook": lorebook_before,
+        "entries": entries_before,
+    })
+
+    exported = await TavernRuntime(store).handle_command(
+        RPCommand("lore", ["export", lorebook_id], f"/rp lore export {lorebook_id}"), Event(),
+    )
+    export_path = _extract_export_path(exported)
+    payload = json.loads(export_path.read_text(encoding="utf-8"))
+    assert len(payload["entries"]) == 2
+    assert [entry["title"] for entry in payload["entries"]] == ["Zulu", "Alpha"]
+    by_title = {entry["title"]: entry for entry in payload["entries"]}
+    assert by_title["Zulu"]["keys"] == ["moon"]
+    assert by_title["Alpha"]["keys"] == ["moon"]
+    assert by_title["Zulu"]["probability"] == 0.5
+    assert by_title["Alpha"]["probability"] == 0.5
+    assert by_title["Zulu"]["insertion_order"] == 10
+    assert by_title["Alpha"]["insertion_order"] == 20
+    assert by_title["Zulu"]["priority"] == 2
+    assert by_title["Alpha"]["priority"] == 2
+    assert by_title["Zulu"]["content"] == "Zulu lore."
+    assert by_title["Alpha"]["content"] == "Alpha lore."
+    assert deepcopy(store.get_lorebook(lorebook_id)) == lorebook_before
+    assert deepcopy(store.list_lorebook_entries(lorebook_id)) == entries_before
+    assert _canonical_json({
+        "lorebook": store.get_lorebook(lorebook_id),
+        "entries": store.list_lorebook_entries(lorebook_id),
+    }) == source_snapshot
+
+    db_path = tmp_path / "reimport-insertion-order-draw-order.sqlite3"
+    fresh = TavernStore(db_path)
+    fresh.start_session(session_key)
+    runtime = TavernRuntime(fresh)
+    event = Event()
+    imported = await runtime.handle_command(
+        RPCommand("lore", ["import", str(export_path)], "/rp lore import"), event,
+    )
+    bound = await runtime.handle_command(
+        RPCommand(
+            "lore", ["use", "Fallback Insertion Order Draw Order"],
+            "/rp lore use Fallback Insertion Order Draw Order",
+        ),
+        event,
+    )
+    assert "Imported ST lorebook: Fallback Insertion Order Draw Order" in imported
+    assert "lorebook bound" in bound
+
+    imported_book = fresh.get_lorebook("Fallback Insertion Order Draw Order")
+    assert imported_book is not None
+    imported_entries = fresh.list_lorebook_entries(imported_book["id"])
+    assert len(imported_entries) == 2
+    imported_by_title = {entry["title"]: entry for entry in imported_entries}
+    assert set(imported_by_title) == {"Alpha", "Zulu"}
+    assert json.loads(imported_by_title["Alpha"]["keys_json"]) == ["moon"]
+    assert json.loads(imported_by_title["Zulu"]["keys_json"]) == ["moon"]
+    assert imported_by_title["Alpha"]["probability"] == 0.5
+    assert imported_by_title["Zulu"]["probability"] == 0.5
+    assert imported_by_title["Alpha"]["insertion_order"] == 20
+    assert imported_by_title["Zulu"]["insertion_order"] == 10
+    assert imported_by_title["Alpha"]["priority"] == 2
+    assert imported_by_title["Zulu"]["priority"] == 2
+    assert imported_by_title["Alpha"]["content"] == "Alpha lore."
+    assert imported_by_title["Zulu"]["content"] == "Zulu lore."
+
+    reopened_alpha_earlier = {
+        "Alpha": "2026-05-23T00:00:00+00:00",
+        "Zulu": "2026-05-23T00:00:01+00:00",
+    }
+    _set_lorebook_entry_created_at(fresh, imported_book["id"], reopened_alpha_earlier)
+    reopened = TavernStore(db_path)
+    book = reopened.get_lorebook("Fallback Insertion Order Draw Order")
+    assert book is not None
+    ordered = reopened.list_lorebook_entries(book["id"])
+    assert len(ordered) == 2
+    assert [entry["title"] for entry in ordered] == ["Zulu", "Alpha"]
+    assert [entry["created_at"] for entry in ordered] == [
+        reopened_alpha_earlier["Zulu"],
+        reopened_alpha_earlier["Alpha"],
+    ]
+    assert [entry["insertion_order"] for entry in ordered] == [10, 20]
+    assert [entry["priority"] for entry in ordered] == [2, 2]
+    stored = {entry["title"]: entry for entry in ordered}
+    assert json.loads(stored["Alpha"]["keys_json"]) == ["moon"]
+    assert json.loads(stored["Zulu"]["keys_json"]) == ["moon"]
+    assert stored["Alpha"]["probability"] == 0.5
+    assert stored["Zulu"]["probability"] == 0.5
+    assert stored["Alpha"]["content"] == "Alpha lore."
+    assert stored["Zulu"]["content"] == "Zulu lore."
+    reopened_snapshot = _canonical_json({
+        "lorebook": book,
+        "entries": ordered,
+    })
+
+    runtime = TavernRuntime(reopened)
+    sequence = (0.1, 0.9)
+    draws = {"count": 0, "index": 0}
+
+    def sequenced_random(_self):
+        if draws["index"] >= len(sequence):
+            raise AssertionError("unexpected probability draw")
+        value = sequence[draws["index"]]
+        draws["index"] += 1
+        draws["count"] += 1
+        return value
+
+    def reset_draws():
+        draws["count"] = 0
+        draws["index"] = 0
+
+    monkeypatch.setattr(random.Random, "random", sequenced_random)
+    session = reopened.get_active_session(session_key)
+    assert session is not None
+    from plugins.hermes_tavern.runtime_prompt_modules import session_lore_modules
+
+    def assert_snapshots(active_store, active_snapshot):
+        assert _canonical_json({
+            "lorebook": store.get_lorebook(lorebook_id),
+            "entries": store.list_lorebook_entries(lorebook_id),
+        }) == source_snapshot
+        assert _canonical_json({
+            "lorebook": active_store.get_lorebook(book["id"]),
+            "entries": active_store.list_lorebook_entries(book["id"]),
+        }) == active_snapshot
+
+    reset_draws()
+    tested = await runtime.handle_command(
+        RPCommand("lore", ["test", "moon"], "/rp lore test moon"), event,
+    )
+    lines = tested.splitlines()
+    assert "Lorebook test: 1 matched, 1 excluded" in lines[0]
+    actual = [
+        line
+        for line in lines
+        if line.startswith("  + ") or line.startswith("  - ")
+    ]
+    assert actual == [
+        "  + Zulu: key match: moon | position=before_char",
+        "  - Alpha: probability miss (0.5) | position=before_char",
+    ]
+    assert draws["count"] == 2
+    assert_snapshots(reopened, reopened_snapshot)
+
+    reset_draws()
+    modules = session_lore_modules(runtime, session, "moon", [])
+    assert [(module.name, module.content) for module in modules] == [("lore:Zulu", "Zulu lore.")]
+    assert draws["count"] == 2
+    assert_snapshots(reopened, reopened_snapshot)
+
+
+@pytest.mark.asyncio
 async def test_lore_runtime_fallback_reimport_disabled_entry_skips_probability_draw(
     tmp_path, monkeypatch,
 ):
