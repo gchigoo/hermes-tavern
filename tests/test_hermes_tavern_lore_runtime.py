@@ -5258,6 +5258,35 @@ async def test_lore_runtime_fallback_reimport_rejected_regex_skips_probability_d
     ),
     [
         (
+            "zero-probability-first",
+            "Fallback Zero Probability First Draw",
+            (
+                ImportedLorebookEntry(
+                    id="zero", title="Zero", content="Zero lore.", keys=("moon",),
+                    enabled=True, regex=False, probability=0.0, insertion_order=10,
+                ),
+                ImportedLorebookEntry(
+                    id="eligible", title="Eligible", content="Eligible lore.", keys=("moon",),
+                    enabled=True, regex=False, probability=0.5, insertion_order=20,
+                ),
+            ),
+            "moon",
+            ["Zero", "Eligible"],
+            ["Zero lore.", "Eligible lore."],
+            [[], []],
+            [True, True],
+            [1, 1],
+            [None, None],
+            [0, 0],
+            [
+                "  + Eligible: key match: moon | position=before_char",
+                "  - Zero: probability=0 | position=before_char",
+            ],
+            [0.1],
+            True,
+            None,
+        ),
+        (
             "disabled-first",
             "Fallback Disabled First Draw",
             (
@@ -5489,6 +5518,7 @@ async def test_lore_runtime_fallback_reimport_rejected_regex_skips_probability_d
         ),
     ],
     ids=[
+        "zero-probability-first",
         "disabled-first",
         "and-all-missing-secondary",
         "not-any-secondary-hit",
@@ -5521,6 +5551,7 @@ async def test_lore_runtime_fallback_reimport_skips_probability_draw(
     session_key = "telegram:chat:chat-1:thread:main:user:user-1"
     store = TavernStore(tmp_path / f"fallback-{slug}-draw.sqlite3")
     store.start_session(session_key)
+    expected_probabilities = [entry.probability for entry in entries]
     lorebook_id = store.save_lorebook(ImportedLorebook(
         name=lorebook_name,
         source="test",
@@ -5537,7 +5568,7 @@ async def test_lore_runtime_fallback_reimport_skips_probability_draw(
     assert [entry["regex"] for entry in entries_before] == [0, 0]
     assert [entry["enabled"] for entry in entries_before] == expected_stored_enabled
     assert [entry["insertion_order"] for entry in entries_before] == [10, 20]
-    assert [entry["probability"] for entry in entries_before] == [0.5, 0.5]
+    assert [entry["probability"] for entry in entries_before] == expected_probabilities
     assert entries_before[0]["priority"] == entries_before[1]["priority"]
     for entry, expected_logic in zip(entries_before, expected_source_logic):
         raw = json.loads(entry["raw_json"])
@@ -5563,7 +5594,7 @@ async def test_lore_runtime_fallback_reimport_skips_probability_draw(
     assert [entry["regex"] for entry in payload["entries"]] == [False, False]
     assert [entry["enabled"] for entry in payload["entries"]] == expected_enabled
     assert [entry["insertion_order"] for entry in payload["entries"]] == [10, 20]
-    assert [entry["probability"] for entry in payload["entries"]] == [0.5, 0.5]
+    assert [entry["probability"] for entry in payload["entries"]] == expected_probabilities
     assert payload["entries"][0]["priority"] == payload["entries"][1]["priority"]
     for entry, expected_logic in zip(payload["entries"], expected_export_logic):
         exported_logic = entry["selectiveLogic"]
@@ -5605,7 +5636,7 @@ async def test_lore_runtime_fallback_reimport_skips_probability_draw(
     assert [entry["regex"] for entry in ordered] == [0, 0]
     assert [entry["enabled"] for entry in ordered] == expected_stored_enabled
     assert [entry["insertion_order"] for entry in ordered] == [10, 20]
-    assert [entry["probability"] for entry in ordered] == [0.5, 0.5]
+    assert [entry["probability"] for entry in ordered] == expected_probabilities
     assert ordered[0]["priority"] == ordered[1]["priority"]
     for entry, expected_logic in zip(ordered, expected_export_logic):
         stored_logic = json.loads(entry["raw_json"])["selectiveLogic"]
